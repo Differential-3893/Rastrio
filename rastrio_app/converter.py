@@ -46,7 +46,7 @@ class ConversionCancelled(ConversionError):
 class ConversionOptions:
     dpi: int = 220
     overwrite: bool = True
-    # Standard 16:9 Beamer pages stay below 9 MP even at the 600 DPI API limit.
+    # Standard 16:9 presentation pages stay below 9 MP at the 600 DPI API limit.
     max_pixels_per_page: int = 25_000_000
     # python-pptx retains encoded image parts until the final package is saved.
     max_total_image_bytes: int = 256 * 1024 * 1024

@@ -31,6 +31,7 @@ No changes yet.
   `rastrio`.
 - Updated the macOS application metadata to report Rastrio consistently as the
   bundle name and display name.
+- Generalized the product copy to describe PDFs created by any application.
 
 ### Compatibility
 

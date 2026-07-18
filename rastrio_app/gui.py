@@ -213,7 +213,7 @@ class DropArea(QPushButton):
         self.setObjectName("dropArea")
         self.setAccessibleName("PDF drop area")
         self.setAccessibleDescription(
-            "Drop one Beamer PDF here, or press Space or Return to choose a file."
+            "Drop one PDF here, or press Space or Return to choose a file."
         )
         self.setProperty("dragActive", False)
         self.clicked.connect(lambda _checked=False: self.browse_requested.emit())
@@ -224,7 +224,7 @@ class DropArea(QPushButton):
         self._badge.setFixedSize(54, 54)
         self._badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
-        self._title = QLabel("Drop your Beamer PDF here")
+        self._title = QLabel("Drop your PDF here")
         self._title.setObjectName("dropTitle")
         self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._title.setWordWrap(True)
@@ -255,7 +255,7 @@ class DropArea(QPushButton):
 
     def set_selected_file(self, path: Path | None, metadata: str = "") -> None:
         if path is None:
-            self._title.setText("Drop your Beamer PDF here")
+            self._title.setText("Drop your PDF here")
             self._subtitle.setText("or click to choose a file")
         else:
             self._title.setText(path.name)
@@ -537,7 +537,7 @@ class MainWindow(QMainWindow):
         hero_title = QLabel("Rastrio")
         hero_title.setObjectName("heroTitle")
         hero_subtitle = QLabel(
-            "Turn Beamer PDFs into crisp, image-based PowerPoint slides."
+            "Turn PDFs into crisp, image-based PowerPoint slides."
         )
         hero_subtitle.setObjectName("heroSubtitle")
         hero_subtitle.setWordWrap(True)
@@ -938,7 +938,7 @@ class MainWindow(QMainWindow):
     def choose_pdf(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(
             self,
-            "Choose a Beamer PDF",
+            "Choose a PDF",
             "",
             "PDF Files (*.pdf)",
         )

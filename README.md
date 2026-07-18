@@ -1,8 +1,8 @@
 # Rastrio for macOS
 
-Rastrio turns each page of a PDF presentation into a full-slide image in a
-PowerPoint (`.pptx`) file. It is designed for LaTeX Beamer decks, but it works
-with any supported PDF.
+Rastrio turns each page of a PDF into a full-slide image in a PowerPoint
+(`.pptx`) file. It accepts ordinary PDF files regardless of which application
+created them.
 
 **License: [GNU AGPL version 3 or later (`AGPL-3.0-or-later`)](LICENSE)**
 

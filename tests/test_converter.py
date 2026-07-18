@@ -137,13 +137,13 @@ def test_convert_16_9_pdf_and_progress(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("dpi", [150, 220, 300, 450])
-def test_matching_beamer_page_is_exactly_full_bleed(
+def test_matching_page_ratio_is_exactly_full_bleed(
     tmp_path: Path,
     dpi: int,
 ) -> None:
-    source = tmp_path / f"beamer-{dpi}.pdf"
-    destination = tmp_path / f"beamer-{dpi}.pptx"
-    # 160 mm x 90 mm expressed in PDF points, matching Beamer's 16:9 geometry.
+    source = tmp_path / f"matching-ratio-{dpi}.pdf"
+    destination = tmp_path / f"matching-ratio-{dpi}.pptx"
+    # 160 mm x 90 mm expressed in PDF points: an ordinary 16:9 PDF page.
     make_pdf(source, [(453.54331, 255.1181)])
 
     convert_pdf_to_pptx(

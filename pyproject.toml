@@ -13,7 +13,7 @@ authors = [
 ]
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
-keywords = ["beamer", "macos", "pdf", "powerpoint", "presentation"]
+keywords = ["macos", "pdf", "powerpoint", "presentation", "slides"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: MacOS X",
