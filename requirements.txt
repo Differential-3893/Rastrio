@@ -1,0 +1,6 @@
+-c requirements-lock.txt
+
+Pillow==12.2.0
+PyMuPDF==1.27.2.3
+PySide6-Essentials==6.11.1
+python-pptx==1.0.2

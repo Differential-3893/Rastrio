@@ -1,0 +1,520 @@
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pymupdf
+import pytest
+from pptx import Presentation
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAccessible, QAccessibleActionInterface, QFileOpenEvent
+from PySide6.QtWidgets import QLabel
+
+import rastrio_app.gui as gui_module
+from rastrio_app.gui import (
+    ChevronComboBox,
+    DropArea,
+    MainWindow,
+    RastrioApplication,
+    read_legal_document,
+)
+
+
+@pytest.fixture(scope="module")
+def application() -> RastrioApplication:
+    existing = RastrioApplication.instance()
+    if existing is not None:
+        assert isinstance(existing, RastrioApplication)
+        return existing
+    return RastrioApplication(["pytest"])
+
+
+def make_pdf(path: Path) -> None:
+    document = pymupdf.open()
+    for page_number in range(1, 4):
+        page = document.new_page(width=160, height=90)
+        page.insert_text((16, 28), f"Slide {page_number}", fontsize=12)
+    document.save(path)
+    document.close()
+
+
+def test_rastrio_brand_is_consistent(
+    application: RastrioApplication,
+) -> None:
+    assert application.applicationName() == "Rastrio"
+    assert application.applicationDisplayName() == "Rastrio"
+
+    window = MainWindow()
+    assert window.windowTitle() == "Rastrio"
+    assert window.quit_action.text() == "Quit Rastrio"
+    assert window.about_action.text() == "About Rastrio"
+    assert window.notices_action.text() == "Open Source Notices…"
+    assert window.privacy_action.text() == "Privacy…"
+    assert window.about_action.menuRole() == window.about_action.MenuRole.AboutRole
+    hero_title = window.findChild(QLabel, "heroTitle")
+    assert hero_title is not None
+    assert hero_title.text() == "Rastrio"
+    window.close()
+    application.processEvents()
+
+
+def test_legal_documents_are_available_from_source_tree() -> None:
+    notices = read_legal_document("THIRD_PARTY_NOTICES.md")
+    privacy = read_legal_document("PRIVACY.md")
+
+    assert "PyMuPDF" in notices
+    assert "Qt" in notices
+    assert "upload documents" in " ".join(privacy.split())
+
+
+def test_window_switches_light_and_dark_styles(
+    application: RastrioApplication,
+) -> None:
+    window = MainWindow()
+    window.apply_color_scheme(Qt.ColorScheme.Light)
+    assert "#f2f5fa" in window.styleSheet()
+    window.apply_color_scheme(Qt.ColorScheme.Dark)
+    assert "#0b1018" in window.styleSheet()
+    window.close()
+    application.processEvents()
+
+
+def test_output_controls_require_a_source_pdf(
+    application: RastrioApplication,
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source-required.pdf"
+    make_pdf(source)
+    window = MainWindow()
+
+    assert window.source_path is None
+    assert not window.output_edit.isEnabled()
+    assert not window.output_button.isEnabled()
+    assert not window.convert_button.isEnabled()
+
+    window.load_pdf(str(source))
+    assert window.source_path == source
+    assert window.output_edit.isEnabled()
+    assert window.output_button.isEnabled()
+    assert window.convert_button.isEnabled()
+
+    window.close()
+    application.processEvents()
+
+
+@pytest.mark.parametrize("scheme", [Qt.ColorScheme.Light, Qt.ColorScheme.Dark])
+def test_quality_selector_has_a_seamless_custom_chevron(
+    application: RastrioApplication,
+    scheme: Qt.ColorScheme,
+) -> None:
+    window = MainWindow()
+    window.apply_color_scheme(scheme)
+    window.show()
+    application.processEvents()
+
+    combo = window.quality_combo
+    assert isinstance(combo, ChevronComboBox)
+    assert "QComboBox#qualityCombo::drop-down" in window.styleSheet()
+    assert "QComboBox#qualityCombo::down-arrow" in window.styleSheet()
+
+    image = combo.grab().toImage()
+    center_y = image.height() // 2
+    field_color = image.pixelColor(image.width() // 2, center_y)
+    drop_area_color = image.pixelColor(image.width() - 30, center_y)
+    channel_delta = max(
+        abs(field_color.red() - drop_area_color.red()),
+        abs(field_color.green() - drop_area_color.green()),
+        abs(field_color.blue() - drop_area_color.blue()),
+    )
+    assert channel_delta <= 2
+
+    chevron_pixels = 0
+    for y in range(center_y - 7, center_y + 8):
+        for x in range(image.width() - 30, image.width() - 7):
+            color = image.pixelColor(x, y)
+            if max(
+                abs(color.red() - field_color.red()),
+                abs(color.green() - field_color.green()),
+                abs(color.blue() - field_color.blue()),
+            ) > 25:
+                chevron_pixels += 1
+    assert chevron_pixels >= 16
+
+    window.close()
+    application.processEvents()
+
+
+@pytest.mark.parametrize("scheme", [Qt.ColorScheme.Light, Qt.ColorScheme.Dark])
+def test_brand_icon_renders_in_each_startup_scheme(
+    application: RastrioApplication,
+    scheme: Qt.ColorScheme,
+) -> None:
+    window = MainWindow()
+    window.apply_color_scheme(scheme)
+    window.show()
+    application.processEvents()
+    brand_image = window.brand_icon.grab().toImage()
+    bright_pixels = sum(
+        1
+        for y in range(brand_image.height())
+        for x in range(brand_image.width())
+        if min(brand_image.pixelColor(x, y).getRgb()[:3]) > 180
+    )
+    assert bright_pixels > 300
+    window.close()
+    application.processEvents()
+
+
+def test_drop_area_exposes_button_role_and_press_action(
+    application: RastrioApplication,
+) -> None:
+    drop_area = DropArea()
+    drop_area.show()
+    application.processEvents()
+    requested: list[bool] = []
+    drop_area.browse_requested.connect(lambda: requested.append(True))
+
+    interface = QAccessible.queryAccessibleInterface(drop_area)
+    assert interface is not None
+    assert interface.role() == QAccessible.Role.Button
+    action_interface = interface.actionInterface()
+    assert action_interface is not None
+    press_action = QAccessibleActionInterface.pressAction()
+    assert press_action in action_interface.actionNames()
+    action_interface.doAction(press_action)
+    deadline = time.monotonic() + 0.5
+    while not requested and time.monotonic() < deadline:
+        application.processEvents()
+        time.sleep(0.01)
+    assert requested == [True]
+
+    drop_area.close()
+    application.processEvents()
+
+
+@pytest.mark.parametrize("scheme", [Qt.ColorScheme.Light, Qt.ColorScheme.Dark])
+def test_busy_controls_are_disabled_and_visually_distinct(
+    application: RastrioApplication,
+    scheme: Qt.ColorScheme,
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / f"busy-{scheme.name}.pdf"
+    make_pdf(source)
+    window = MainWindow()
+    window.apply_color_scheme(scheme)
+    window.show()
+    window.load_pdf(str(source))
+    application.processEvents()
+    assert window.output_edit.isEnabled()
+    assert window.output_button.isEnabled()
+
+    combo_active = window.quality_combo.grab().toImage().pixelColor(
+        window.quality_combo.width() // 2,
+        window.quality_combo.height() // 2,
+    )
+    output_active = window.output_edit.grab().toImage().pixelColor(
+        window.output_edit.width() // 2,
+        window.output_edit.height() // 2,
+    )
+    drop_active = window.drop_area.grab().toImage().pixelColor(10, 10)
+
+    window._thread = object()  # type: ignore[assignment]
+    window._set_busy(True)
+    application.processEvents()
+    assert not window.drop_area.isEnabled()
+    assert not window.quality_combo.isEnabled()
+    assert not window.output_edit.isEnabled()
+    assert not window.output_button.isEnabled()
+    assert window.cancel_button.isEnabled()
+
+    combo_disabled = window.quality_combo.grab().toImage().pixelColor(
+        window.quality_combo.width() // 2,
+        window.quality_combo.height() // 2,
+    )
+    output_disabled = window.output_edit.grab().toImage().pixelColor(
+        window.output_edit.width() // 2,
+        window.output_edit.height() // 2,
+    )
+    drop_disabled = window.drop_area.grab().toImage().pixelColor(10, 10)
+    assert combo_disabled != combo_active
+    assert output_disabled != output_active
+    assert drop_disabled != drop_active
+
+    window._thread = None
+    window._set_busy(False)
+    assert window.output_edit.isEnabled()
+    assert window.output_button.isEnabled()
+    window.close()
+    application.processEvents()
+
+
+def test_focus_chain_includes_dynamic_reveal_button(
+    application: RastrioApplication,
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "focus-chain.pdf"
+    result = tmp_path / "focus-chain.pptx"
+    make_pdf(source)
+    result.write_bytes(b"pptx")
+    window = MainWindow()
+    window.load_pdf(str(source))
+    window.last_result = result
+    window.reveal_button.setVisible(True)
+    window._sync_action_state()
+    window.cancel_button.setEnabled(True)
+    window.show()
+    application.processEvents()
+
+    window.output_button.setFocus()
+    assert window.focusWidget() is window.output_button
+    assert window.focusNextChild()
+    assert window.focusWidget() is window.reveal_button
+    assert window.focusNextChild()
+    assert window.focusWidget() is window.cancel_button
+    assert window.focusNextChild()
+    assert window.focusWidget() is window.convert_button
+
+    window.close()
+    application.processEvents()
+
+
+def test_loading_pdf_resets_progress_and_reuses_cached_inspection(
+    application: RastrioApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "cached-info.pdf"
+    make_pdf(source)
+    real_inspect_pdf = gui_module.inspect_pdf
+    inspected: list[Path] = []
+
+    def counting_inspect_pdf(path: str | Path):  # type: ignore[no-untyped-def]
+        inspected.append(Path(path))
+        return real_inspect_pdf(path)
+
+    monkeypatch.setattr(gui_module, "inspect_pdf", counting_inspect_pdf)
+    window = MainWindow()
+    window.show()
+    window.progress_bar.setRange(0, 100)
+    window.progress_bar.setValue(100)
+    window.progress_bar.setVisible(True)
+    application.processEvents()
+
+    window.load_pdf(str(source))
+    assert inspected == [source]
+    assert window._source_info is not None
+    assert window._source_info.path == source
+    assert window.progress_bar.isHidden()
+    assert window.progress_bar.minimum() == 0
+    assert window.progress_bar.maximum() == 100
+    assert window.progress_bar.value() == 0
+
+    initial_estimate = window.estimate_label.text()
+    window.quality_combo.setCurrentIndex(2)
+    window.update_estimate()
+    assert window.estimate_label.text() != initial_estimate
+    assert inspected == [source]
+
+    window.close()
+    application.processEvents()
+
+
+def test_failure_and_cancel_handlers_clear_progress(
+    application: RastrioApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window = MainWindow()
+    window.show()
+    messages: list[str] = []
+    monkeypatch.setattr(
+        gui_module.QMessageBox,
+        "critical",
+        lambda _parent, _title, message: messages.append(message),
+    )
+
+    window.progress_bar.setVisible(True)
+    window._on_failed("rendering failed")
+    assert window.progress_bar.isHidden()
+    assert window.status_label.text() == "Conversion failed"
+    assert messages == ["rendering failed"]
+
+    window.progress_bar.setRange(0, 3)
+    window.progress_bar.setValue(2)
+    window.progress_bar.setVisible(True)
+    window._on_cancelled()
+    assert window.progress_bar.isHidden()
+    assert window.progress_bar.minimum() == 0
+    assert window.progress_bar.maximum() == 100
+    assert window.progress_bar.value() == 0
+    assert window.status_label.text() == "Conversion canceled"
+
+    window.close()
+    application.processEvents()
+
+
+def test_reveal_controls_clear_a_result_deleted_outside_the_app(
+    application: RastrioApplication,
+    tmp_path: Path,
+) -> None:
+    result = tmp_path / "converted.pptx"
+    result.write_bytes(b"pptx")
+    window = MainWindow()
+    window.last_result = result
+    window.reveal_button.setVisible(True)
+    window._sync_action_state()
+
+    assert window.reveal_action.isEnabled()
+    assert window.reveal_button.isEnabled()
+
+    result.unlink()
+    window.reveal_result()
+
+    assert window.last_result is None
+    assert not window.reveal_action.isEnabled()
+    assert not window.reveal_button.isEnabled()
+    assert window.reveal_button.isHidden()
+    assert window.status_label.text() == "The converted file is no longer available."
+    assert window.status_dot.property("state") == "error"
+
+    window.close()
+    application.processEvents()
+
+
+def test_directory_output_is_rejected_before_replace_prompt(
+    application: RastrioApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "slides.pdf"
+    destination = tmp_path / "folder.pptx"
+    make_pdf(source)
+    destination.mkdir()
+
+    window = MainWindow()
+    window.load_pdf(str(source))
+    window.output_edit.setText(str(destination))
+    warnings: list[tuple[str, str]] = []
+    replace_prompts: list[Path] = []
+    monkeypatch.setattr(
+        gui_module.QMessageBox,
+        "warning",
+        lambda _parent, title, message: warnings.append((title, message)),
+    )
+    monkeypatch.setattr(
+        window,
+        "_confirm_replace",
+        lambda path: replace_prompts.append(path) or True,
+    )
+
+    window.start_conversion()
+
+    assert warnings == [
+        (
+            "Invalid Output Path",
+            "The output path points to a folder. Choose a PowerPoint file name.",
+        )
+    ]
+    assert replace_prompts == []
+    assert window._thread is None
+    assert destination.is_dir()
+
+    window.close()
+    application.processEvents()
+
+
+def test_macos_file_open_events_are_buffered_then_delivered(
+    application: RastrioApplication,
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "finder-open.pdf"
+    make_pdf(source)
+    received: list[str] = []
+
+    application.pending_files.clear()
+    application.file_delivery_enabled = False
+    assert application.event(QFileOpenEvent(str(source)))
+    assert application.pending_files == [str(source)]
+
+    def receive(path: str) -> None:
+        received.append(path)
+
+    application.file_open_requested.connect(receive)
+    try:
+        application.pending_files.clear()
+        application.file_delivery_enabled = True
+        assert application.event(QFileOpenEvent(str(source)))
+        assert received == [str(source)]
+        assert application.pending_files == []
+    finally:
+        application.file_open_requested.disconnect(receive)
+        application.file_delivery_enabled = False
+        application.pending_files.clear()
+
+
+def test_gui_conversion_worker_completes(
+    application: RastrioApplication,
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "slides.pdf"
+    destination = tmp_path / "slides.pptx"
+    make_pdf(source)
+
+    window = MainWindow()
+    window.apply_color_scheme(Qt.ColorScheme.Light)
+    window.show()
+    application.processEvents()
+    window.load_pdf(str(source))
+    window.start_conversion()
+
+    deadline = time.monotonic() + 15
+    while window._thread is not None and time.monotonic() < deadline:
+        application.processEvents()
+        time.sleep(0.01)
+
+    assert window._thread is None
+    assert window.last_result == destination
+    assert destination.is_file()
+    assert window.status_label.text() == "Done — slides.pptx"
+    assert window.reveal_button.isVisibleTo(window)
+    assert len(Presentation(destination).slides) == 3
+
+    window.close()
+    application.processEvents()
+
+
+def test_pdf_open_is_queued_while_conversion_is_running(
+    application: RastrioApplication,
+    tmp_path: Path,
+) -> None:
+    first_source = tmp_path / "first.pdf"
+    second_source = tmp_path / "second.pdf"
+    first_destination = tmp_path / "first.pptx"
+    make_pdf(first_source)
+    make_pdf(second_source)
+
+    window = MainWindow()
+    window.show()
+    application.processEvents()
+    window.load_pdf(str(first_source))
+    window.start_conversion()
+    window.load_pdf(str(second_source))
+
+    deadline = time.monotonic() + 15
+    while window._thread is not None and time.monotonic() < deadline:
+        application.processEvents()
+        time.sleep(0.01)
+
+    assert window._thread is None
+    assert first_destination.is_file()
+    assert len(Presentation(first_destination).slides) == 3
+    assert window.source_path == second_source
+    assert window.output_path == second_source.with_suffix(".pptx")
+    assert window.status_label.text() == "Ready to convert"
+    assert window.progress_bar.isHidden()
+    assert window.progress_bar.value() == 0
+
+    window.close()
+    application.processEvents()
