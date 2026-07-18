@@ -36,7 +36,7 @@ LEGAL_LICENSE_FILES = (
     "OpenSSL-3.6.2.txt",
     "Pillow-12.2.0.txt",
     "PyInstaller-6.21.0.txt",
-    "PyMuPDF-1.27.2.3.txt",
+    "PyMuPDF-1.28.0.txt",
     "XZ-5.8.3-0BSD.txt",
     "XZ-5.8.3-COPYING.txt",
     "XZ-5.8.3-GPL-2.0.txt",
@@ -52,6 +52,8 @@ LEGAL_LICENSE_FILES = (
 )
 LEGAL_SUPPORT_FILES = (
     "legal/README.md",
+    "legal/LGPL_RELINKING.md",
+    "legal/THIRD_PARTY_SOURCE.md",
     *(f"legal/licenses/{name}" for name in LEGAL_LICENSE_FILES),
 )
 SOURCE_REQUIRED_FILES = frozenset(
@@ -75,13 +77,17 @@ SOURCE_REQUIRED_FILES = frozenset(
         "rastrio_app/converter.py",
         "rastrio_app/gui.py",
         "scripts/check_macos_compat.py",
+        "scripts/install_pymupdf_from_source.py",
         "scripts/make_app_icon.py",
         "scripts/make_icns.py",
+        "scripts/prepare_third_party_sources.py",
         "scripts/publish_release.py",
         "scripts/verify_release.py",
         "tests/test_branding.py",
         "tests/test_converter.py",
         "tests/test_gui.py",
+        "tests/test_pymupdf_source_build.py",
+        "tests/test_third_party_sources.py",
         "assets/Rastrio-artwork-1024.png",
         *LEGAL_DOCUMENTS,
         *LEGAL_SUPPORT_FILES,
@@ -155,7 +161,8 @@ def source_path_is_excluded(relative: Path) -> bool:
     if relative_text in SOURCE_EXCLUDED_FILES:
         return True
     if any(
-        part in SOURCE_EXCLUDED_PARTS
+        part == ".DS_Store"
+        or part in SOURCE_EXCLUDED_PARTS
         or part.startswith(".dist-publish-")
         or part.endswith(".app")
         or part.endswith(".egg-info")

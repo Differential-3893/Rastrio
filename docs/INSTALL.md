@@ -15,21 +15,24 @@ finished `.pptx` file.
 ## Download and verify
 
 Each release provides these project-generated assets, where `VERSION` is the
-release number (for example, `0.3.0`):
+release number (for example, `0.3.1`):
 
 - `Rastrio-VERSION-macOS-arm64.zip` — the packaged app
 - `Rastrio-VERSION-source.zip` — corresponding source code
 - `SHA256SUMS.txt` — SHA-256 hashes for both ZIP files
+- `Rastrio-VERSION-third-party-source.zip` — exact source for the bundled
+  AGPL- and LGPL-covered dependencies, plus LGPL replacement instructions
+- `THIRD_PARTY_SOURCE_SHA256SUMS.txt` — SHA-256 hash for that source bundle
 
 Open this repository's **Releases** page and download the macOS binary ZIP and
 `SHA256SUMS.txt`. Download the source ZIP as well if you want to verify the
 entire release set or inspect the corresponding source.
 
 In Terminal, change to the folder containing the downloads and verify the
-binary. Replace `0.3.0` with the release version you downloaded:
+binary. Replace `0.3.1` with the release version you downloaded:
 
 ```bash
-VERSION=0.3.0
+VERSION=0.3.1
 grep "Rastrio-${VERSION}-macOS-arm64.zip$" SHA256SUMS.txt \
   | shasum -a 256 -c -
 ```

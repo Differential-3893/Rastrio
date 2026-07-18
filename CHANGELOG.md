@@ -6,6 +6,31 @@ This file records user-visible and distribution-relevant changes to Rastrio.
 
 No changes yet.
 
+## 0.3.1 - 2026-07-18
+
+### Added
+
+- Added exact PyMuPDF, MuPDF, Qt, PySide6, and Shiboken6 corresponding-source
+  metadata, deterministic source-bundle preparation, and LGPL library
+  replacement and rebuild instructions.
+
+### Fixed
+
+- Updated the PDF engine to source-built PyMuPDF 1.28.0 with MuPDF 1.28.0,
+  including the upstream security fixes shipped in that MuPDF release.
+- Prevented release builds from using the official PyMuPDF 1.28.0 macOS arm64
+  wheel whose embedded MuPDF source provenance does not match its source
+  distribution; the release workflow now builds from the conveyed sources.
+- Normalized generated PDF-engine build provenance so packaged apps do not
+  retain random, deleted host temporary-directory paths.
+- Ensured the tagged source, packaged app, Rastrio source ZIP, and third-party
+  source workflow describe the same release contents.
+
+### Distribution
+
+- Added a verified third-party source bundle and separate checksum for the
+  AGPL/LGPL-covered components conveyed with the binary.
+
 ## 0.3.0 - 2026-07-18
 
 ### Added

@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This notice applies to the Rastrio 0.3.0 macOS arm64 distribution. Rastrio is
+This notice applies to the Rastrio 0.3.1 macOS arm64 distribution. Rastrio is
 licensed separately under the GNU Affero General Public License, version 3 or
 later, as stated in `LICENSE`.
 
@@ -13,7 +13,8 @@ name or trademark is used only to identify the software that Rastrio includes.
 | Component | Version | License used for this distribution | Upstream source and license information |
 | --- | ---: | --- | --- |
 | CPython | 3.14.6 | Python Software Foundation License Version 2 and the historical Python license stack | <https://docs.python.org/3/license.html> |
-| PyMuPDF and MuPDF | 1.27.2.3 | GNU Affero General Public License 3.0 | <https://github.com/pymupdf/PyMuPDF>, <https://pymupdf.readthedocs.io/en/latest/> |
+| PyMuPDF | 1.28.0 | GNU Affero General Public License 3.0 | <https://github.com/pymupdf/PyMuPDF>, <https://pymupdf.readthedocs.io/en/latest/> |
+| MuPDF engine | 1.28.0 | GNU Affero General Public License 3.0 or later | <https://mupdf.com/releases/history> |
 | PySide6 Essentials | 6.11.1 | LGPL-3.0-only | <https://code.qt.io/cgit/pyside/pyside-setup.git/>, <https://doc.qt.io/qtforpython-6/licenses.html> |
 | Shiboken6 | 6.11.1 | LGPL-3.0-only | <https://code.qt.io/cgit/pyside/pyside-setup.git/>, <https://doc.qt.io/qtforpython-6/licenses.html> |
 | Pillow | 12.2.0 | MIT-CMU, plus the licenses of native libraries included by its wheel | <https://github.com/python-pillow/Pillow>, <https://github.com/python-pillow/Pillow/blob/12.2.0/LICENSE> |
@@ -37,7 +38,7 @@ upstream `LICENSE` linked in the table above. Those component licenses, rather
 than the Pillow license alone, govern the corresponding native libraries.
 
 The packaged Homebrew CPython runtime also links the following independently
-licensed libraries observed in the Rastrio 0.3.0 bundle:
+licensed libraries observed in the Rastrio 0.3.1 bundle:
 
 | Library | Bundled version | License | Upstream |
 | --- | ---: | --- | --- |
@@ -48,7 +49,7 @@ licensed libraries observed in the Rastrio 0.3.0 bundle:
 
 ## Required notices
 
-### PyMuPDF and MuPDF 1.27.2.3
+### PyMuPDF 1.28.0 and MuPDF 1.28.0
 
 The installed PyMuPDF distribution states exactly:
 
@@ -77,9 +78,10 @@ are published by GNU at <https://www.gnu.org/licenses/lgpl-3.0.html> and
 Recipients may replace or modify the LGPL-covered libraries and reverse
 engineer the combined work when necessary to debug those modifications, as
 required by LGPLv3. Rastrio's license does not impose an additional restriction
-on those rights. Exact Qt and Qt for Python source can be obtained from the
-upstream repositories and release archives identified above. See
-`SOURCE_OFFER.md` for what is and is not included alongside the Rastrio binary.
+on those rights. The exact Qt and Qt for Python source archives conveyed with
+this release are recorded in `legal/THIRD_PARTY_SOURCE.md`.
+`legal/LGPL_RELINKING.md` gives practical library-replacement, ad-hoc
+re-signing, and full-rebuild instructions.
 
 ### CPython 3.14.6
 

@@ -3,15 +3,17 @@
 # This is an exact-version lock, not a hash lock; see README.md for the cp314
 # arm64 wheel-hash limitation and the wheelhouse-based upgrade path.
 Pillow==12.2.0
-PyMuPDF==1.27.2.3
+PyMuPDF==1.28.0
 PySide6-Essentials==6.11.1
 Pygments==2.20.0
 altgraph==0.17.5
 iniconfig==2.3.0
+libclang==18.1.1
 lxml==6.1.1
 macholib==1.16.4
 packaging==26.2
 pip==26.1.2
+pipcl==12
 pluggy==1.6.0
 pyinstaller==6.21.0
 pyinstaller-hooks-contrib==2026.6
@@ -19,5 +21,6 @@ pytest==9.1.1
 python-pptx==1.0.2
 setuptools==82.0.1
 shiboken6==6.11.1
+swig==4.4.1
 typing_extensions==4.15.0
 xlsxwriter==3.2.9

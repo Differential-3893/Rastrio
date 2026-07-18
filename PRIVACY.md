@@ -2,7 +2,7 @@
 
 Effective date: 2026-07-18
 
-Rastrio is a local macOS application. Version 0.3.0 does not collect personal
+Rastrio is a local macOS application. Version 0.3.1 does not collect personal
 information, create user accounts, send analytics or telemetry, upload
 documents, report crashes to a remote service, check for updates, or make
 intentional network requests.

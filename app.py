@@ -19,6 +19,24 @@ def _self_test() -> int:
     from rastrio_app.converter import ConversionOptions, convert_pdf_to_pptx
     from rastrio_app.gui import MainWindow, RastrioApplication
 
+    expected_pdf_engine = ("1.28.0", "1.28.0")
+    expected_mupdf_location = "../../mupdf/mupdf-1.28.0-source"
+    if pymupdf.version[:2] != expected_pdf_engine:
+        print(
+            "Unexpected PyMuPDF/MuPDF versions: "
+            f"{pymupdf.version[:2]!r}; expected {expected_pdf_engine!r}",
+            file=sys.stderr,
+        )
+        return 1
+    if pymupdf.mupdf_location != expected_mupdf_location:
+        print(
+            "Unexpected PyMuPDF build provenance: "
+            f"{pymupdf.mupdf_location!r}; expected "
+            f"{expected_mupdf_location!r}",
+            file=sys.stderr,
+        )
+        return 1
+
     application = RastrioApplication(["Rastrio", "--self-test"])
 
     with tempfile.TemporaryDirectory(prefix="rastrio-self-test-") as temp_directory:
@@ -70,7 +88,7 @@ def _self_test() -> int:
         application.processEvents()
 
     print(f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")
-    print(f"PyMuPDF {pymupdf.__version__}")
+    print(f"PyMuPDF {pymupdf.version[0]} / MuPDF {pymupdf.version[1]}")
     print(f"PySide6 {PySide6.__version__}")
     print("PDF → PPTX self-test: OK")
     print("Offscreen GUI self-test: OK")

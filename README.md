@@ -79,7 +79,10 @@ Rastrio's own source is licensed under
 [`AGPL-3.0-or-later`](LICENSE). A corresponding source ZIP is published with
 each binary release. Third-party components retain their own licenses; see
 [Third-party notices](THIRD_PARTY_NOTICES.md) and the
-[source offer](SOURCE_OFFER.md).
+[source offer](SOURCE_OFFER.md). Exact AGPL/LGPL dependency sources are listed
+in [Third-party corresponding source](legal/THIRD_PARTY_SOURCE.md), and
+[LGPL relinking instructions](legal/LGPL_RELINKING.md) explain how to replace
+or rebuild the dynamically linked Qt components.
 
 PyMuPDF is offered under the GNU AGPL or a commercial license. Anyone
 redistributing Rastrio, especially as part of a closed-source product, should

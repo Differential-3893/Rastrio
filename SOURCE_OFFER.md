@@ -1,8 +1,8 @@
-# Source Availability for Rastrio 0.3.0
+# Source Availability for Rastrio 0.3.1
 
 Rastrio is licensed under the GNU Affero General Public License, version 3 or
-later. A matching source archive named `Rastrio-0.3.0-source.zip` is
-distributed alongside the Rastrio 0.3.0 binary release, at no additional
+later. A matching source archive named `Rastrio-0.3.1-source.zip` is
+distributed alongside the Rastrio 0.3.1 binary release, at no additional
 charge. The checksum manifest distributed with the release should identify
 both archives so recipients can verify that they belong to the same release.
 
@@ -37,25 +37,26 @@ machine.
 
 ## Third-party corresponding source
 
-`Rastrio-0.3.0-source.zip` contains Rastrio's own corresponding source. It
+`Rastrio-0.3.1-source.zip` contains Rastrio's own corresponding source. It
 does **not** claim to contain upstream source archives for CPython,
 PyMuPDF/MuPDF, Qt, PySide6, Shiboken6, Pillow, python-pptx, lxml, XlsxWriter,
 PyInstaller, or the native libraries included by their wheels and the Homebrew
 Python runtime.
 
 The exact versions, upstream repositories, and applicable licenses are listed
-in `THIRD_PARTY_NOTICES.md`. A public distributor using the GNU AGPL or LGPL
-license paths must also make the exact corresponding source and required
-installation information for covered third-party binaries available in the
-form and for the period required by those licenses. An upstream hyperlink is
-useful provenance information but is not represented here as a substitute for
-any source-conveyance obligation.
+in `THIRD_PARTY_NOTICES.md`. The exact AGPL- and LGPL-covered source archives
+for this binary are identified in `legal/THIRD_PARTY_SOURCE.md` and distributed
+in `Rastrio-0.3.1-third-party-source.zip`. The information required to replace
+or rebuild the LGPL-covered components is in `legal/LGPL_RELINKING.md`. An
+upstream hyperlink is useful provenance information but is not represented
+here as a substitute for any source-conveyance obligation.
 
-In particular, Rastrio 0.3.0 embeds PyMuPDF/MuPDF 1.27.2.3 under the GNU AGPL
-3.0 option and Qt/PySide6/Shiboken6 6.11.1 under LGPL-3.0-only. Before the
-binary is publicly distributed, the release set must provide a compliant way
-to obtain the exact corresponding source for those versions and the
-information needed to exercise LGPL modification and relinking rights.
+In particular, Rastrio 0.3.1 embeds a locally source-built PyMuPDF 1.28.0 with
+the MuPDF 1.28.0 engine under the GNU AGPL 3.0 option, and
+Qt/PySide6/Shiboken6 6.11.1 under LGPL-3.0-only. The official PyMuPDF and MuPDF
+source archives used for that build are conveyed with the release; the same
+release set also supplies the information needed to exercise LGPL modification
+and relinking rights.
 
 ## Recipient rights
 

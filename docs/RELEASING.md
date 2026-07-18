@@ -52,8 +52,8 @@ Rastrio-VERSION-source.zip
 SHA256SUMS.txt
 ```
 
-For example, version `0.3.0` produces
-`Rastrio-0.3.0-macOS-arm64.zip` and `Rastrio-0.3.0-source.zip`.
+For example, version `0.3.1` produces
+`Rastrio-0.3.1-macOS-arm64.zip` and `Rastrio-0.3.1-source.zip`.
 `SHA256SUMS.txt` must contain one hash for each ZIP and no other entries.
 
 Inspect the binary ZIP and source ZIP before publishing. The binary must contain
@@ -67,13 +67,40 @@ The three project-generated files above cover Rastrio's own source and notices,
 but they do not by themselves supply every upstream corresponding-source item
 described in `SOURCE_OFFER.md`. Before making the binary release public:
 
-- preserve and make available the exact PyMuPDF/MuPDF 1.27.2.3 corresponding
-  source used under AGPLv3;
+- preserve and make available the exact PyMuPDF 1.28.0 and MuPDF 1.28.0
+  corresponding source used under AGPLv3;
 - preserve and make available the exact Qt/PySide6/Shiboken6 6.11.1 source used
   under LGPLv3, together with the installation/relinking information recipients
   need to exercise their LGPL rights; and
 - record durable download locations for those materials in the draft release
   description and recheck them before publication.
+
+Prepare the exact source set in a staging directory outside the strict `dist/`
+directory. The script downloads seven official archives, checks their pinned
+byte sizes, SHA-256 hashes, archive roots, and required members, then creates a
+deterministic outer ZIP and its release-asset checksum:
+
+```bash
+SUPPORT_DIR="$(mktemp -d /private/tmp/Rastrio-third-party-source.XXXXXX)"
+./.venv/bin/python scripts/prepare_third_party_sources.py "$SUPPORT_DIR"
+(cd "$SUPPORT_DIR" && \
+  shasum -a 256 -c THIRD_PARTY_SOURCE_SHA256SUMS.txt)
+```
+
+The successful output is:
+
+```text
+Rastrio-VERSION-third-party-source.zip
+THIRD_PARTY_SOURCE_SHA256SUMS.txt
+```
+
+The script also keeps the seven verified upstream downloads under
+`$SUPPORT_DIR/downloads/` as a local cache. The cache is roughly the same size
+as the outer ZIP and is not a release asset.
+
+The ZIP retains the seven upstream archives unchanged and includes their
+individual checksums, source provenance, and the LGPL replacement guide. Keep
+the verified download cache until the uploaded asset has been rechecked.
 
 Do not treat an upstream project homepage as a replacement for a required exact
 source artifact. If these materials are not ready, keep the binary release as a
@@ -102,16 +129,19 @@ build the attached release set.
 
 ## 4. Create the GitHub release
 
-With GitHub CLI authenticated for the current repository, create a draft and
-attach the three project-generated assets:
+Write and review a curated release description, then use an authenticated
+GitHub CLI to create a draft and attach the complete five-file release set:
 
 ```bash
 gh release create "$TAG" \
   "dist/Rastrio-${VERSION}-macOS-arm64.zip" \
   "dist/Rastrio-${VERSION}-source.zip" \
   "dist/SHA256SUMS.txt" \
+  "$SUPPORT_DIR/Rastrio-${VERSION}-third-party-source.zip" \
+  "$SUPPORT_DIR/THIRD_PARTY_SOURCE_SHA256SUMS.txt" \
   --title "Rastrio ${VERSION}" \
-  --generate-notes \
+  --notes-file "/path/to/RELEASE_NOTES.md" \
+  --verify-tag \
   --draft
 ```
 
@@ -132,26 +162,34 @@ The release description must clearly state:
   [Open Anyway procedure](https://support.apple.com/102445);
 - the license is `AGPL-3.0-or-later`;
 - conversion is local and the app does not upload presentation data; and
-- `SHA256SUMS.txt` covers the attached binary and corresponding source ZIPs.
+- `SHA256SUMS.txt` covers the attached binary and Rastrio source ZIP;
+- `THIRD_PARTY_SOURCE_SHA256SUMS.txt` covers the exact third-party source
+  bundle; and
+- the third-party source attachment contains the pinned PyMuPDF 1.28.0,
+  MuPDF 1.28.0, and Qt/PySide6/Shiboken6 6.11.1 source set plus LGPL relinking
+  instructions.
 
 Review the draft, filenames, disclosure, and checksum instructions before
 publishing it.
 
 ## 5. Verify the uploaded assets
 
-After publication, download the release assets into a fresh directory and
-verify the copies served by GitHub:
+While the release is still a draft, download the assets into a fresh directory
+and verify the copies served by GitHub:
 
 ```bash
 VERIFY_DIR="$(mktemp -d)"
 gh release download "$TAG" --dir "$VERIFY_DIR"
 (cd "$VERIFY_DIR" && shasum -a 256 -c SHA256SUMS.txt)
+(cd "$VERIFY_DIR" && \
+  shasum -a 256 -c THIRD_PARTY_SOURCE_SHA256SUMS.txt)
 ```
 
-Confirm that the directory contains the expected three project assets and that
-both checksum results are `OK`. On a clean compatible Mac, also extract the
+Confirm that the directory contains the expected five release assets and that
+all three checksum results are `OK`. On a clean compatible Mac, also extract the
 downloaded binary, follow the documented first-launch flow, convert a test PDF,
-and open the result in PowerPoint or Keynote.
+and open the result in PowerPoint or Keynote. Publish the draft only after this
+downloaded-asset check and the third-party source gate both pass.
 
 ## Notarized distribution is a separate pipeline
 

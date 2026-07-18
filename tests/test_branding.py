@@ -12,6 +12,7 @@ import tomllib
 import zipfile
 
 from PIL import Image
+import pymupdf
 import pytest
 
 from rastrio_app import __version__
@@ -65,7 +66,7 @@ def test_release_version_is_consistent() -> None:
     project = tomllib.loads(
         (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
-    assert project["project"]["version"] == "0.3.0"
+    assert project["project"]["version"] == "0.3.1"
     assert __version__ == project["project"]["version"]
 
     spec_source = (ROOT / "Rastrio.spec").read_text(encoding="utf-8")
@@ -77,6 +78,27 @@ def test_release_version_is_consistent() -> None:
     for document in publish_release.LEGAL_DOCUMENTS:
         assert f'"{document}"' in spec_source
     assert "legal_root.rglob" in spec_source
+
+
+def test_corresponding_source_versions_match_the_packaged_pdf_engine() -> None:
+    assert pymupdf.version[:2] == ("1.28.0", "1.28.0")
+    assert pymupdf.mupdf_location == "../../mupdf/mupdf-1.28.0-source"
+    assert "Rastrio-PyMuPDF-build-" not in pymupdf.mupdf_location
+    assert "/var/folders/" not in pymupdf.mupdf_location
+
+    source_offer = (ROOT / "SOURCE_OFFER.md").read_text(encoding="utf-8")
+    notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    releasing = (ROOT / "docs" / "RELEASING.md").read_text(encoding="utf-8")
+    source_manifest = (ROOT / "legal" / "THIRD_PARTY_SOURCE.md").read_text(
+        encoding="utf-8"
+    )
+    combined = "\n".join((source_offer, notices, releasing, source_manifest))
+
+    assert "PyMuPDF 1.28.0" in combined
+    assert "MuPDF 1.28.0" in combined
+    assert "PyMuPDF/MuPDF 1.28.0" not in combined
+    assert "mupdf-1.28.0-source.tar.gz" in source_manifest
+    assert "qttranslations-everywhere-src-6.11.1.tar.xz" in source_manifest
 
 
 def test_canonical_checks_cover_runtime_architecture_and_packaged_gui() -> None:
@@ -96,6 +118,11 @@ def test_canonical_checks_cover_runtime_architecture_and_packaged_gui() -> None:
     assert "platform.machine()" in run_source
     assert '!= "arm64"' in run_source
     assert "QT_QPA_PLATFORM=offscreen" in check_source
+    assert 'expected_pdf_engine = ("1.28.0", "1.28.0")' in check_source
+    assert (
+        'expected_mupdf_location = "../../mupdf/mupdf-1.28.0-source"'
+        in check_source
+    )
     assert "scripts/make_app_icon.py" in setup_source
     assert "scripts/make_icns.py" in setup_source
     assert "assets/Rastrio-1024.png" in ignore_source
@@ -103,6 +130,12 @@ def test_canonical_checks_cover_runtime_architecture_and_packaged_gui() -> None:
     for script_source in (run_source, check_source, setup_source, build_source):
         assert "/usr/bin/chflags -R nohidden" in script_source
     assert 'os.environ["QT_QPA_PLATFORM"] = "offscreen"' in app_source
+    assert 'expected_pdf_engine = ("1.28.0", "1.28.0")' in app_source
+    assert (
+        'expected_mupdf_location = "../../mupdf/mupdf-1.28.0-source"'
+        in app_source
+    )
+    assert "pymupdf.version[:2] != expected_pdf_engine" in app_source
     assert "MainWindow" in app_source
     assert "window.grab().isNull()" in app_source
     assert 'scripts/publish_release.py" --verify-root "$ROOT"' in build_source
@@ -186,6 +219,7 @@ def test_source_archive_is_deterministic_complete_and_excludes_build_outputs(
         source / "qa" / "screenshot.png",
         source / ".dist-publish-test" / "SHA256SUMS.txt",
         source / "rastrio_app" / "__pycache__" / "module.pyc",
+        source / "rastrio_app" / ".DS_Store",
         source / "assets" / "Rastrio-1024.png",
         source / "assets" / "Rastrio.icns",
     )

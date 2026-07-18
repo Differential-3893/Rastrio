@@ -42,6 +42,19 @@ import tomllib
 
 from rastrio_app import __version__
 
+expected_pdf_engine = ("1.28.0", "1.28.0")
+expected_mupdf_location = "../../mupdf/mupdf-1.28.0-source"
+if pymupdf.version[:2] != expected_pdf_engine:
+    raise SystemExit(
+        "Unexpected PyMuPDF/MuPDF versions: "
+        f"{pymupdf.version[:2]!r}; expected {expected_pdf_engine!r}"
+    )
+if pymupdf.mupdf_location != expected_mupdf_location:
+    raise SystemExit(
+        "Unexpected PyMuPDF build provenance: "
+        f"{pymupdf.mupdf_location!r}; expected {expected_mupdf_location!r}"
+    )
+
 project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
 project_version = project["project"]["version"]
 installed_version = version("rastrio-macos")
@@ -53,7 +66,7 @@ if not (__version__ == project_version == installed_version):
     )
 
 print(f"Pillow {PIL.__version__}")
-print(f"PyMuPDF {pymupdf.__version__}")
+print(f"PyMuPDF {pymupdf.version[0]} / MuPDF {pymupdf.version[1]}")
 print(f"PySide6 {PySide6.__version__}")
 print(f"python-pptx {pptx.__version__}")
 print(f"Rastrio {project_version}")
