@@ -41,6 +41,11 @@ LEGAL_DOCUMENTS = (
 )
 SELF_TEST_KEYS = {"version", "platform", "pdf", "gui", "status"}
 OPTIONAL_SELF_TEST_KEYS = {"error"}
+_LOCK_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_WHEEL_DISTRIBUTION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._]*")
+_WHEEL_VERSION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+!]*")
+_WHEEL_BUILD_PATTERN = re.compile(r"[0-9][0-9A-Za-z_.]*")
+_WHEEL_TAG_PATTERN = re.compile(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*")
 
 
 def sha256_file(path: Path) -> str:
@@ -115,8 +120,15 @@ def archive_root_name(version: str) -> str:
     return f"{APP_NAME}-{version}-Windows-x64"
 
 
+def canonicalize_distribution_name(name: str) -> str:
+    """Apply the PEP 503 project-name normalization without dependencies."""
+    stripped = name.strip()
+    if not _LOCK_NAME_PATTERN.fullmatch(stripped):
+        raise ValueError(f"invalid distribution name: {name!r}")
+    return re.sub(r"[-_.]+", "-", stripped).lower()
+
+
 def parse_lock(lock_path: Path) -> dict[str, str]:
-    from packaging.utils import canonicalize_name
 
     locked: dict[str, str] = {}
     for raw_line in lock_path.read_text(encoding="utf-8").splitlines():
@@ -126,10 +138,11 @@ def parse_lock(lock_path: Path) -> dict[str, str]:
         if line.count("==") != 1 or any(character in line for character in "<>;@"):
             raise ValueError(f"lock entry is not one unconditional exact pin: {line}")
         name, version = line.split("==", 1)
-        canonical = canonicalize_name(name.strip())
+        canonical = canonicalize_distribution_name(name)
+        version = version.strip()
         if not canonical or not version or canonical in locked:
             raise ValueError(f"invalid or duplicate lock entry: {line}")
-        locked[canonical] = version.strip()
+        locked[canonical] = version
     if not locked:
         raise ValueError(f"dependency lock is empty: {lock_path}")
     return locked
@@ -204,14 +217,117 @@ def verify_environment(root: Path) -> dict[str, object]:
     }
 
 
-def wheelhouse_inventory_bytes(wheelhouse: Path, lock_path: Path) -> bytes:
-    from packaging.utils import canonicalize_name, parse_wheel_filename
+def parse_wheel_filename_bootstrap(
+    filename: str,
+) -> tuple[str, str, frozenset[str]]:
+    """Parse the security-relevant wheel fields before dependencies exist.
 
+    Wheel distribution, version, build, and compatibility-tag components
+    cannot contain ``-`` after wheel escaping, so splitting from the right is
+    unambiguous. The installed, locked ``packaging`` parser independently
+    checks the same fields later in the workflow.
+    """
+    if not filename.casefold().endswith(".whl"):
+        raise ValueError(f"not a wheel filename: {filename}")
+    stem = filename[:-4]
+    try:
+        prefix, python_tag, abi_tag, platform_tag = stem.rsplit("-", 3)
+    except ValueError as exc:
+        raise ValueError(f"invalid wheel filename: {filename}") from exc
+
+    prefix_parts = prefix.split("-")
+    if len(prefix_parts) not in {2, 3}:
+        raise ValueError(f"invalid wheel filename prefix: {filename}")
+    distribution, version = prefix_parts[:2]
+    if not _WHEEL_DISTRIBUTION_PATTERN.fullmatch(distribution):
+        raise ValueError(f"invalid wheel distribution component: {filename}")
+    if not _WHEEL_VERSION_PATTERN.fullmatch(version):
+        raise ValueError(f"invalid wheel version component: {filename}")
+    if len(prefix_parts) == 3 and not _WHEEL_BUILD_PATTERN.fullmatch(
+        prefix_parts[2]
+    ):
+        raise ValueError(f"invalid wheel build component: {filename}")
+    for label, value in (
+        ("Python", python_tag),
+        ("ABI", abi_tag),
+        ("platform", platform_tag),
+    ):
+        if not _WHEEL_TAG_PATTERN.fullmatch(value):
+            raise ValueError(f"invalid wheel {label} tag: {filename}")
+
+    return (
+        canonicalize_distribution_name(distribution),
+        version,
+        frozenset(platform_tag.split(".")),
+    )
+
+
+def parse_wheel_filename_with_packaging(
+    filename: str,
+) -> tuple[str, str, frozenset[str]]:
+    """Parse a wheel with the installed, locked packaging implementation."""
+    try:
+        from packaging.utils import canonicalize_name, parse_wheel_filename
+    except ModuleNotFoundError as exc:
+        raise ValueError(
+            "the locked packaging parser is required for this wheelhouse check"
+        ) from exc
+
+    name, wheel_version, _build, tags = parse_wheel_filename(
+        filename,
+        validate_order=True,
+    )
+    return (
+        str(canonicalize_name(name)),
+        str(wheel_version),
+        frozenset(tag.platform for tag in tags),
+    )
+
+
+def verify_locked_packaging_parser(locked: dict[str, str]) -> str:
+    expected = locked.get("packaging")
+    if expected is None:
+        raise ValueError(
+            "dependency lock must pin packaging for strict wheel validation"
+        )
+    try:
+        installed = metadata.version("packaging")
+    except metadata.PackageNotFoundError as exc:
+        raise ValueError(
+            "the locked packaging parser is not installed"
+        ) from exc
+    if installed != expected:
+        raise ValueError(
+            "installed packaging parser does not match the dependency lock: "
+            f"installed {installed}, expected {expected}"
+        )
+    return installed
+
+
+def wheelhouse_inventory_bytes(
+    wheelhouse: Path,
+    lock_path: Path,
+    *,
+    require_packaging: bool = False,
+) -> bytes:
     locked = parse_lock(lock_path)
-    wheels = sorted(
-        (path for path in wheelhouse.iterdir() if path.is_file()),
+    if require_packaging:
+        verify_locked_packaging_parser(locked)
+    entries = sorted(
+        wheelhouse.iterdir(),
         key=lambda path: path.name.casefold(),
     )
+    unsupported_entries = [
+        path.name
+        for path in entries
+        if path.is_symlink() or not path.is_file()
+    ]
+    if unsupported_entries:
+        raise ValueError(
+            "wheelhouse contains non-regular entries: "
+            f"{unsupported_entries}"
+        )
+    wheels = entries
     if not wheels:
         raise ValueError(f"wheelhouse is empty: {wheelhouse}")
     if len({path.name.casefold() for path in wheels}) != len(wheels):
@@ -222,13 +338,19 @@ def wheelhouse_inventory_bytes(wheelhouse: Path, lock_path: Path) -> bytes:
 
     found: dict[str, str] = {}
     for wheel in wheels:
-        name, wheel_version, _build, tags = parse_wheel_filename(wheel.name)
-        canonical = canonicalize_name(name)
-        version_text = str(wheel_version)
+        canonical, version_text, platforms = parse_wheel_filename_bootstrap(
+            wheel.name
+        )
+        if require_packaging:
+            parsed_with_packaging = parse_wheel_filename_with_packaging(wheel.name)
+            if parsed_with_packaging != (canonical, version_text, platforms):
+                raise ValueError(
+                    "bootstrap and locked packaging wheel parsers disagree: "
+                    f"{wheel.name}"
+                )
         if canonical in found:
             raise ValueError(f"wheelhouse contains duplicate distribution: {canonical}")
         found[canonical] = version_text
-        platforms = {tag.platform for tag in tags}
         if not platforms <= {"any", "win_amd64"}:
             raise ValueError(
                 f"wheel is not Windows x64/pure Python: {wheel.name} ({platforms})"
@@ -257,8 +379,13 @@ def verify_or_write_wheelhouse_inventory(
     inventory: Path,
     *,
     check: bool,
+    require_packaging: bool = False,
 ) -> None:
-    expected = wheelhouse_inventory_bytes(wheelhouse, lock_path)
+    expected = wheelhouse_inventory_bytes(
+        wheelhouse,
+        lock_path,
+        require_packaging=require_packaging,
+    )
     if check:
         if not inventory.is_file() or inventory.read_bytes() != expected:
             raise ValueError("wheelhouse SHA-256 inventory is missing or stale")
@@ -941,6 +1068,7 @@ def build_parser() -> argparse.ArgumentParser:
     wheelhouse.add_argument("lock", type=Path)
     wheelhouse.add_argument("inventory", type=Path)
     wheelhouse.add_argument("--check", action="store_true")
+    wheelhouse.add_argument("--require-packaging", action="store_true")
 
     bundle = subparsers.add_parser("check-bundle")
     bundle.add_argument("root", type=Path)
@@ -979,6 +1107,7 @@ def main() -> int:
                 args.lock.resolve(),
                 args.inventory.expanduser().absolute(),
                 check=args.check,
+                require_packaging=args.require_packaging,
             )
             action = "verified" if args.check else "written"
             print(f"Wheelhouse SHA-256 inventory {action}: {args.inventory}")

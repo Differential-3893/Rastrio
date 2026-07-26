@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import builtins
 import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
+import subprocess
+import sys
 import zipfile
 
 from PIL import Image
@@ -79,10 +82,15 @@ def test_wheelhouse_inventory_is_exact_sorted_and_recheckable(
     wheelhouse.mkdir()
     alpha = wheelhouse / "alpha-1.0-py3-none-any.whl"
     beta = wheelhouse / "beta-2.0-cp314-cp314-win_amd64.whl"
+    packaging_wheel = wheelhouse / "packaging-26.2-py3-none-any.whl"
     alpha.write_bytes(b"alpha wheel")
     beta.write_bytes(b"beta wheel")
+    packaging_wheel.write_bytes(b"packaging wheel")
     lock = tmp_path / "requirements.txt"
-    lock.write_text("alpha==1.0\nbeta==2.0\n", encoding="utf-8")
+    lock.write_text(
+        "alpha==1.0\nbeta==2.0\npackaging==26.2\n",
+        encoding="utf-8",
+    )
     inventory = tmp_path / "WINDOWS_WHEELHOUSE_SHA256SUMS.txt"
 
     windows_release.verify_or_write_wheelhouse_inventory(
@@ -94,12 +102,15 @@ def test_wheelhouse_inventory_is_exact_sorted_and_recheckable(
     assert inventory.read_text(encoding="utf-8") == (
         f"{hashlib.sha256(alpha.read_bytes()).hexdigest()}  {alpha.name}\n"
         f"{hashlib.sha256(beta.read_bytes()).hexdigest()}  {beta.name}\n"
+        f"{hashlib.sha256(packaging_wheel.read_bytes()).hexdigest()}  "
+        f"{packaging_wheel.name}\n"
     )
     windows_release.verify_or_write_wheelhouse_inventory(
         wheelhouse,
         lock,
         inventory,
         check=True,
+        require_packaging=True,
     )
     beta.write_bytes(b"changed")
     with pytest.raises(ValueError, match="missing or stale"):
@@ -109,6 +120,224 @@ def test_wheelhouse_inventory_is_exact_sorted_and_recheckable(
             inventory,
             check=True,
         )
+
+
+def test_wheelhouse_bootstrap_verification_does_not_import_packaging(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    wheel = wheelhouse / "sample_project-1.2.3-py3-none-any.whl"
+    wheel.write_bytes(b"sample wheel")
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("sample-project==1.2.3\n", encoding="utf-8")
+
+    original_import = builtins.__import__
+
+    def import_without_packaging(
+        name: str,
+        globals=None,  # type: ignore[no-untyped-def]
+        locals=None,  # type: ignore[no-untyped-def]
+        fromlist=(),  # type: ignore[no-untyped-def]
+        level: int = 0,
+    ):
+        if name == "packaging" or name.startswith("packaging."):
+            raise AssertionError("bootstrap verification imported packaging")
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", import_without_packaging)
+    result = windows_release.wheelhouse_inventory_bytes(wheelhouse, lock)
+    assert result == (
+        f"{hashlib.sha256(wheel.read_bytes()).hexdigest()}  {wheel.name}\n"
+    ).encode()
+
+
+def test_wheelhouse_bootstrap_cli_runs_without_site_packages(
+    tmp_path: Path,
+) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    wheel = wheelhouse / "sample_project-1.2.3-py3-none-any.whl"
+    wheel.write_bytes(b"sample wheel")
+    packaging_wheel = wheelhouse / "packaging-26.2-py3-none-any.whl"
+    packaging_wheel.write_bytes(b"packaging wheel")
+    lock = tmp_path / "requirements.txt"
+    lock.write_text(
+        "packaging==26.2\nsample-project==1.2.3\n",
+        encoding="utf-8",
+    )
+    inventory = tmp_path / "WINDOWS_WHEELHOUSE_SHA256SUMS.txt"
+    command = [
+        sys.executable,
+        "-I",
+        "-S",
+        str(ROOT / "scripts" / "verify_windows_release.py"),
+        "wheelhouse-inventory",
+        str(wheelhouse),
+        str(lock),
+        str(inventory),
+    ]
+
+    written = subprocess.run(
+        command,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert written.returncode == 0, written.stdout + written.stderr
+    assert inventory.read_text(encoding="utf-8") == (
+        f"{hashlib.sha256(packaging_wheel.read_bytes()).hexdigest()}  "
+        f"{packaging_wheel.name}\n"
+        f"{hashlib.sha256(wheel.read_bytes()).hexdigest()}  {wheel.name}\n"
+    )
+    checked = subprocess.run(
+        [*command, "--check"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    strict = subprocess.run(
+        [*command, "--check", "--require-packaging"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert strict.returncode == 1
+    assert "locked packaging parser is not installed" in strict.stderr
+
+
+def test_strict_wheel_parser_requires_the_locked_packaging_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    locked = {"packaging": "26.2"}
+
+    def missing(_name: str) -> str:
+        raise windows_release.metadata.PackageNotFoundError("packaging")
+
+    monkeypatch.setattr(windows_release.metadata, "version", missing)
+    with pytest.raises(ValueError, match="parser is not installed"):
+        windows_release.verify_locked_packaging_parser(locked)
+
+    monkeypatch.setattr(
+        windows_release.metadata,
+        "version",
+        lambda _name: "26.1",
+    )
+    with pytest.raises(ValueError, match="installed 26.1, expected 26.2"):
+        windows_release.verify_locked_packaging_parser(locked)
+
+
+def test_strict_wheel_parser_rejects_bootstrap_disagreement(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    (wheelhouse / "packaging-26.2-py3-none-any.whl").write_bytes(b"packaging")
+    (wheelhouse / "sample-1.0-py3-none-any.whl").write_bytes(b"sample")
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("packaging==26.2\nsample==1.0\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        windows_release.metadata,
+        "version",
+        lambda _name: "26.2",
+    )
+    monkeypatch.setattr(
+        windows_release,
+        "parse_wheel_filename_with_packaging",
+        lambda _filename: ("different", "1.0", frozenset({"any"})),
+    )
+    with pytest.raises(ValueError, match="wheel parsers disagree"):
+        windows_release.wheelhouse_inventory_bytes(
+            wheelhouse,
+            lock,
+            require_packaging=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "platform_tag",
+    ("win32", "win_arm64", "manylinux_2_28_x86_64", "macosx_14_0_arm64"),
+)
+def test_wheelhouse_bootstrap_parser_rejects_non_windows_platform(
+    tmp_path: Path,
+    platform_tag: str,
+) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    (wheelhouse / f"sample-1.0-cp314-cp314-{platform_tag}.whl").write_bytes(
+        b"unsupported wheel"
+    )
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("sample==1.0\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Windows x64/pure Python"):
+        windows_release.wheelhouse_inventory_bytes(wheelhouse, lock)
+
+
+def test_wheelhouse_bootstrap_accepts_build_and_compressed_tags(
+    tmp_path: Path,
+) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    wheel = wheelhouse / "sample_project-1.2.3-1-py2.py3-none-any.whl"
+    wheel.write_bytes(b"sample wheel")
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("sample-project==1.2.3\n", encoding="utf-8")
+
+    inventory = windows_release.wheelhouse_inventory_bytes(wheelhouse, lock)
+    assert wheel.name.encode() in inventory
+
+
+def test_wheelhouse_rejects_canonical_name_collisions(tmp_path: Path) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    (wheelhouse / "sample_project-1.0-py3-none-any.whl").write_bytes(b"one")
+    (wheelhouse / "sample.project-1.0-py3-none-any.whl").write_bytes(b"two")
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("sample-project==1.0\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="duplicate distribution"):
+        windows_release.wheelhouse_inventory_bytes(wheelhouse, lock)
+
+
+def test_wheelhouse_rejects_non_regular_entries(tmp_path: Path) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    (wheelhouse / "nested").mkdir()
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("sample==1.0\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="non-regular entries"):
+        windows_release.wheelhouse_inventory_bytes(wheelhouse, lock)
+
+
+def test_wheelhouse_rejects_lock_version_mismatch(tmp_path: Path) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    (wheelhouse / "sample-2.0-py3-none-any.whl").write_bytes(b"sample")
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("sample==1.0\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="wrong_versions=\\['sample'\\]"):
+        windows_release.wheelhouse_inventory_bytes(wheelhouse, lock)
+
+
+@pytest.mark.parametrize(
+    "filename",
+    (
+        "sample.whl",
+        "sample-1.0-py3-any.whl",
+        "sample-1.0-not-a-build-py3-none-any.whl",
+        "sample-1.0-py3-none-any-extra.whl",
+    ),
+)
+def test_bootstrap_parser_rejects_malformed_wheel_names(filename: str) -> None:
+    with pytest.raises(ValueError, match="invalid wheel"):
+        windows_release.parse_wheel_filename_bootstrap(filename)
 
 
 def test_windows_archive_is_byte_stable_and_has_one_safe_root(
@@ -244,6 +473,28 @@ def test_windows_workflow_builds_without_release_permissions() -> None:
     assert "--only-binary=:all:" in workflow
     assert "--no-index" in workflow
     assert "WINDOWS_WHEELHOUSE_SHA256SUMS.txt" in workflow
+    assert workflow.count("wheelhouse-inventory") == 3
+    assert workflow.count(
+        "python -I -S scripts/verify_windows_release.py wheelhouse-inventory"
+    ) == 2
+    assert "--require-packaging" in workflow
+    download_step = workflow.split(
+        "- name: Download the exact wheel set and record provenance", 1
+    )[1].split("- name: Install only from the verified wheelhouse", 1)[0]
+    assert download_step.index("pip download") < download_step.index(
+        "wheelhouse-inventory"
+    )
+    assert "pip install" not in download_step
+    assert "--require-packaging" not in download_step
+    install_step = workflow.split(
+        "- name: Install only from the verified wheelhouse", 1
+    )[1].split("- name: Run the complete test suite", 1)[0]
+    assert install_step.index("--editable .") < install_step.index(
+        "--require-packaging"
+    )
+    assert install_step.index("--require-packaging") < install_step.index(
+        "check-environment"
+    )
     assert "actions/checkout@v6" in workflow
     assert "actions/upload-artifact@v7" in workflow
     assert "actions/download-artifact@v8" in workflow

@@ -43,11 +43,11 @@ jobs:
             --only-binary=:all: `
             --dest wheelhouse `
             --requirement requirements-lock-windows-x64.txt
-          python scripts/verify_windows_release.py wheelhouse-inventory `
+          python -I -S scripts/verify_windows_release.py wheelhouse-inventory `
             wheelhouse `
             requirements-lock-windows-x64.txt `
             WINDOWS_WHEELHOUSE_SHA256SUMS.txt
-          python scripts/verify_windows_release.py wheelhouse-inventory `
+          python -I -S scripts/verify_windows_release.py wheelhouse-inventory `
             wheelhouse `
             requirements-lock-windows-x64.txt `
             WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
@@ -66,6 +66,12 @@ jobs:
             --no-build-isolation `
             --no-deps `
             --editable .
+          python scripts/verify_windows_release.py wheelhouse-inventory `
+            wheelhouse `
+            requirements-lock-windows-x64.txt `
+            WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
+            --check `
+            --require-packaging
           python scripts/verify_windows_release.py check-environment .
 
       - name: Run the complete test suite

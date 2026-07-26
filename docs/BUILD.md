@@ -121,14 +121,25 @@ New-Item -ItemType Directory -Path wheelhouse | Out-Null
 & $Python -m pip download --only-binary=:all: `
   --dest wheelhouse `
   --requirement requirements-lock-windows-x64.txt
-& $Python scripts\verify_windows_release.py wheelhouse-inventory `
+& $Python -I -S scripts\verify_windows_release.py wheelhouse-inventory `
   wheelhouse `
   requirements-lock-windows-x64.txt `
   WINDOWS_WHEELHOUSE_SHA256SUMS.txt
+& $Python -I -S scripts\verify_windows_release.py wheelhouse-inventory `
+  wheelhouse `
+  requirements-lock-windows-x64.txt `
+  WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
+  --check
 & $Python -m pip install --no-index --find-links wheelhouse `
   --requirement requirements-lock-windows-x64.txt
 & $Python -m pip install --no-index --find-links wheelhouse `
   --no-build-isolation --no-deps --editable .
+& $Python scripts\verify_windows_release.py wheelhouse-inventory `
+  wheelhouse `
+  requirements-lock-windows-x64.txt `
+  WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
+  --check `
+  --require-packaging
 & $Python -m pytest
 .\build_windows.ps1 -Python $Python `
   -ProvenanceInventory .\WINDOWS_WHEELHOUSE_SHA256SUMS.txt
@@ -137,6 +148,9 @@ New-Item -ItemType Directory -Path wheelhouse | Out-Null
 `build_windows.ps1` deliberately does not create or mutate the Python
 environment. It rejects an interpreter, installed distribution, or locked
 dependency that differs from the required Windows x64 configuration. It
+creates the initial wheel inventory with a dependency-free parser before
+installation, then cross-checks the same wheel names, versions, platforms, and
+hashes with the locked `packaging` implementation after the offline install. It
 validates the deterministic ICO, packages `Rastrio.exe` with
 `Rastrio-Windows.spec`, checks the portable folder, creates the ZIP, extracts
 that ZIP into a fresh directory, reruns the packaged self-test, and writes the
