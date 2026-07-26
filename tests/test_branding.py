@@ -340,7 +340,9 @@ def test_windows_beta_distribution_contract_is_in_source_and_documented() -> Non
         "docs/WINDOWS_BETA_TESTING.md",
         "requirements-lock-windows-x64.txt",
         "scripts/make_ico.py",
+        "scripts/run_with_timeout.py",
         "scripts/verify_windows_release.py",
+        "tests/test_run_with_timeout.py",
         "tests/test_windows_packaging.py",
     }
     assert windows_required <= publish_release.SOURCE_REQUIRED_FILES

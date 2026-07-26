@@ -35,6 +35,19 @@ def application() -> RastrioApplication:
     return RastrioApplication(["pytest"])
 
 
+@pytest.fixture
+def captured_critical_messages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, str]]:
+    messages: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        gui_module.QMessageBox,
+        "critical",
+        lambda _parent, title, message: messages.append((title, message)),
+    )
+    return messages
+
+
 def make_pdf(path: Path) -> None:
     document = pymupdf.open()
     for page_number in range(1, 4):
@@ -694,6 +707,7 @@ def test_macos_file_open_events_are_buffered_then_delivered(
 def test_gui_conversion_worker_completes(
     application: RastrioApplication,
     tmp_path: Path,
+    captured_critical_messages: list[tuple[str, str]],
 ) -> None:
     source = tmp_path / "slides.pdf"
     destination = tmp_path / "slides.pptx"
@@ -711,6 +725,13 @@ def test_gui_conversion_worker_completes(
         application.processEvents()
         time.sleep(0.01)
 
+    assert not captured_critical_messages, (
+        "Conversion worker reported an error:\n"
+        + "\n\n".join(
+            f"{title}: {message}"
+            for title, message in captured_critical_messages
+        )
+    )
     assert window._thread is None
     assert window.last_result == destination
     assert destination.is_file()
@@ -725,6 +746,7 @@ def test_gui_conversion_worker_completes(
 def test_pdf_open_is_queued_while_conversion_is_running(
     application: RastrioApplication,
     tmp_path: Path,
+    captured_critical_messages: list[tuple[str, str]],
 ) -> None:
     first_source = tmp_path / "first.pdf"
     second_source = tmp_path / "second.pdf"
@@ -744,6 +766,13 @@ def test_pdf_open_is_queued_while_conversion_is_running(
         application.processEvents()
         time.sleep(0.01)
 
+    assert not captured_critical_messages, (
+        "Conversion worker reported an error:\n"
+        + "\n\n".join(
+            f"{title}: {message}"
+            for title, message in captured_critical_messages
+        )
+    )
     assert window._thread is None
     assert first_destination.is_file()
     assert len(Presentation(first_destination).slides) == 3

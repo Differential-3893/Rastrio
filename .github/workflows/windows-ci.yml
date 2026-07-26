@@ -74,8 +74,25 @@ jobs:
             --require-packaging
           python scripts/verify_windows_release.py check-environment .
 
-      - name: Run the complete test suite
-        run: python -m pytest
+      - name: Run the complete test suite with live diagnostics
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $Python = (Get-Command python).Source
+          & $Python -u scripts/run_with_timeout.py `
+            --timeout-seconds 600 `
+            --grace-seconds 8 `
+            -- `
+            $Python -u -m pytest `
+            --verbosity=2 `
+            -ra `
+            --tb=long `
+            --showlocals `
+            --full-trace `
+            --capture=no `
+            --durations=25 `
+            --durations-min=1.0 `
+            -o faulthandler_timeout=540
 
       - name: Build and verify the portable ZIP
         shell: pwsh

@@ -495,6 +495,17 @@ def test_windows_workflow_builds_without_release_permissions() -> None:
     assert install_step.index("--require-packaging") < install_step.index(
         "check-environment"
     )
+    test_step = workflow.split(
+        "- name: Run the complete test suite with live diagnostics", 1
+    )[1].split("- name: Build and verify the portable ZIP", 1)[0]
+    assert "timeout-minutes: 12" in test_step
+    assert "scripts/run_with_timeout.py" in test_step
+    assert "--timeout-seconds 600" in test_step
+    assert "--grace-seconds 8" in test_step
+    assert "--verbosity=2" in test_step
+    assert "--capture=no" in test_step
+    assert "--full-trace" in test_step
+    assert "faulthandler_timeout=540" in test_step
     assert "actions/checkout@v6" in workflow
     assert "actions/upload-artifact@v7" in workflow
     assert "actions/download-artifact@v8" in workflow

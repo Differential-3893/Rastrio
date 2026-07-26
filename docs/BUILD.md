@@ -140,7 +140,20 @@ New-Item -ItemType Directory -Path wheelhouse | Out-Null
   WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
   --check `
   --require-packaging
-& $Python -m pytest
+& $Python -u scripts\run_with_timeout.py `
+  --timeout-seconds 600 `
+  --grace-seconds 8 `
+  -- `
+  $Python -u -m pytest `
+  --verbosity=2 `
+  -ra `
+  --tb=long `
+  --showlocals `
+  --full-trace `
+  --capture=no `
+  --durations=25 `
+  --durations-min=1.0 `
+  -o faulthandler_timeout=540
 .\build_windows.ps1 -Python $Python `
   -ProvenanceInventory .\WINDOWS_WHEELHOUSE_SHA256SUMS.txt
 ```
@@ -151,6 +164,10 @@ dependency that differs from the required Windows x64 configuration. It
 creates the initial wheel inventory with a dependency-free parser before
 installation, then cross-checks the same wheel names, versions, platforms, and
 hashes with the locked `packaging` implementation after the offline install. It
+streams verbose test diagnostics through a standard-library timeout wrapper,
+dumps all Python thread stacks after nine minutes, and terminates the test
+process tree after ten minutes instead of leaving a headless modal dialog
+blocked until the runner-level timeout. It
 validates the deterministic ICO, packages `Rastrio.exe` with
 `Rastrio-Windows.spec`, checks the portable folder, creates the ZIP, extracts
 that ZIP into a fresh directory, reruns the packaged self-test, and writes the
