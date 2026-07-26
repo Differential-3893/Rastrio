@@ -78,6 +78,11 @@ class ExactSourcePatch:
     patched_sha256: str
     before: bytes
     after: bytes
+    additional_replacements: tuple[tuple[bytes, bytes], ...] = ()
+
+    @property
+    def replacements(self) -> tuple[tuple[bytes, bytes], ...]:
+        return ((self.before, self.after), *self.additional_replacements)
 
 
 PYMUPDF_SOURCE = SourceArtifact(
@@ -116,13 +121,19 @@ PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH = ExactSourcePatch(
     component="PyMuPDF 1.28.0",
     relative_path=PurePosixPath("setup.py"),
     patch_filename="pymupdf-1.28.0-windows-vs-upgrade-lib-path.patch",
-    patch_sha256="e0a76b8f2a3c3fe3fed87a5e0158e26cc13ed352bd015407d3086798d536dfa2",
+    patch_sha256="868c2296f3fcf871bb2e962e5753274742db591db349370aa017a8c8a619910f",
     original_sha256="99302528d6dd4bb62dc79bf463a3ce9166139a10d88cceb1a7c1f238f639dce5",
-    patched_sha256="9e47694109569c856c5dc77b2abe5aaf3c8c1168c597dbfb7523f64ab16210b2",
+    patched_sha256="cf5ad2579b614dbd1f4a29185d1726f21188e4222305b2c90764d82892bbbaec",
     before=(
         b"def _windows_lib_directory(mupdf_local, build_type):\n"
         b"    wc = pipcl.wdev.WindowsCpu()\n"
         b"    ret = f'{mupdf_local}/platform/win32/{wc.windows_subdir}'\n"
+        b"    if build_type == 'release':\n"
+        b"        ret += 'Release/'\n"
+        b"    elif build_type == 'debug':\n"
+        b"        ret += 'Debug/'\n"
+        b"    else:\n"
+        b"        assert 0, f'Unrecognised {build_type=}.'\n"
     ),
     after=(
         b"def _windows_lib_directory(mupdf_local, build_type):\n"
@@ -131,6 +142,29 @@ PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH = ExactSourcePatch(
         b"os.environ.get('PYMUPDF_SETUP_MUPDF_VS_UPGRADE') == '1' "
         b"else 'win32'\n"
         b"    ret = f'{mupdf_local}/platform/{infix}/{wc.windows_subdir}'\n"
+        b"    if build_type == 'release':\n"
+        b"        ret += 'Release/'\n"
+        b"    elif build_type == 'debug':\n"
+        b"        ret += 'Debug/'\n"
+        b"    else:\n"
+        b"        assert 0, f'Unrecognised {build_type=}.'\n"
+    ),
+    additional_replacements=(
+        (
+            b"    p = pipcl.Package(\n"
+            b"            name,\n"
+            b"            version,\n"
+            b"            summary = summary,\n"
+            b"            description = readme,\n"
+            b"            description_content_type = 'text/markdown',\n",
+            b"    p = pipcl.Package(\n"
+            b"            name,\n"
+            b"            version,\n"
+            b"            root = os.path.realpath(g_root),\n"
+            b"            summary = summary,\n"
+            b"            description = readme,\n"
+            b"            description_content_type = 'text/markdown',\n",
+        ),
     ),
 )
 MUPDF_WINDOWS_LINK_DIRECTORY_PATCH = ExactSourcePatch(
@@ -365,20 +399,36 @@ def _prepare_exact_source_patch(
             f"SHA-256: {relative}; expected {patch.original_sha256}, "
             f"found {original_sha256}"
         )
-    before_count = source.count(patch.before)
-    after_count = source.count(patch.after)
-    if before_count != 1 or after_count != 0:
-        raise ValueError(
-            f"{patch.component} compatibility patch preimage mismatch in "
-            f"{relative}: expected one original block and no patched block, "
-            f"found {before_count} original and {after_count} patched"
-        )
-    updated = source.replace(patch.before, patch.after, 1)
-    if updated.count(patch.before) != 0 or updated.count(patch.after) != 1:
+    replacements = patch.replacements
+    if len({before for before, _after in replacements}) != len(replacements):
         raise RuntimeError(
-            f"{patch.component} compatibility patch postcondition failed: "
+            f"{patch.component} compatibility patch has duplicate preimages: "
             f"{relative}"
         )
+    for index, (before, after) in enumerate(replacements, start=1):
+        if not before or not after or before == after:
+            raise RuntimeError(
+                f"{patch.component} compatibility patch hunk {index} is invalid: "
+                f"{relative}"
+            )
+        before_count = source.count(before)
+        after_count = source.count(after)
+        if before_count != 1 or after_count != 0:
+            raise ValueError(
+                f"{patch.component} compatibility patch preimage mismatch in "
+                f"{relative} hunk {index}: expected one original block and no "
+                f"patched block, found {before_count} original and "
+                f"{after_count} patched"
+            )
+    updated = source
+    for before, after in replacements:
+        updated = updated.replace(before, after, 1)
+    for index, (before, after) in enumerate(replacements, start=1):
+        if updated.count(before) != 0 or updated.count(after) != 1:
+            raise RuntimeError(
+                f"{patch.component} compatibility patch postcondition failed: "
+                f"{relative} hunk {index}"
+            )
     patched_sha256 = hashlib.sha256(updated).hexdigest()
     if enforce_file_hashes and patched_sha256 != patch.patched_sha256:
         raise RuntimeError(

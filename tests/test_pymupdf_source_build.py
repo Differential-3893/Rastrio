@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 import hashlib
 from io import BytesIO
+import ntpath
 import os
 from pathlib import Path
 import subprocess
@@ -94,7 +95,7 @@ def test_windows_patch_metadata_matches_distributed_patch_files() -> None:
             "PyMuPDF 1.28.0",
             "setup.py",
             "99302528d6dd4bb62dc79bf463a3ce9166139a10d88cceb1a7c1f238f639dce5",
-            "9e47694109569c856c5dc77b2abe5aaf3c8c1168c597dbfb7523f64ab16210b2",
+            "cf5ad2579b614dbd1f4a29185d1726f21188e4222305b2c90764d82892bbbaec",
         ),
         (
             "MuPDF 1.28.0",
@@ -107,30 +108,39 @@ def test_windows_patch_metadata_matches_distributed_patch_files() -> None:
         document = source_build.PROJECT_ROOT / "patches" / patch.patch_filename
         assert document.is_file()
         assert source_build.sha256_file(document) == patch.patch_sha256
-        assert patch.before != patch.after
-        hunk_before, hunk_after = _single_unified_diff_hunk(
-            document.read_bytes()
-        )
-        assert patch.before.count(hunk_before) == 1
-        assert patch.before.replace(hunk_before, hunk_after, 1) == patch.after
+        assert all(before != after for before, after in patch.replacements)
+        assert _unified_diff_hunks(document.read_bytes()) == patch.replacements
 
 
-def _single_unified_diff_hunk(document: bytes) -> tuple[bytes, bytes]:
+def _unified_diff_hunks(
+    document: bytes,
+) -> tuple[tuple[bytes, bytes], ...]:
     lines = document.splitlines(keepends=True)
     hunk_starts = [
         index for index, line in enumerate(lines) if line.startswith(b"@@ ")
     ]
-    assert len(hunk_starts) == 1
-    before: list[bytes] = []
-    after: list[bytes] = []
-    for line in lines[hunk_starts[0] + 1 :]:
-        marker, payload = line[:1], line[1:]
-        assert marker in {b" ", b"-", b"+"}
-        if marker in {b" ", b"-"}:
-            before.append(payload)
-        if marker in {b" ", b"+"}:
-            after.append(payload)
-    return b"".join(before), b"".join(after)
+    assert hunk_starts
+    hunks: list[tuple[bytes, bytes]] = []
+    hunk_ends = hunk_starts[1:] + [len(lines)]
+    for start, end in zip(hunk_starts, hunk_ends, strict=True):
+        before: list[bytes] = []
+        after: list[bytes] = []
+        for line in lines[start + 1 : end]:
+            marker, payload = line[:1], line[1:]
+            assert marker in {b" ", b"-", b"+"}
+            if marker in {b" ", b"-"}:
+                before.append(payload)
+            if marker in {b" ", b"+"}:
+                after.append(payload)
+        hunks.append((b"".join(before), b"".join(after)))
+    return tuple(hunks)
+
+
+def _patch_side(
+    patch: source_build.ExactSourcePatch,
+    side: int,
+) -> bytes:
+    return b"".join(replacement[side] for replacement in patch.replacements)
 
 
 def _write_patch_target(
@@ -160,7 +170,7 @@ def test_windows_patches_are_exact_deterministic_and_not_reentrant(
         targets[patch.component] = _write_patch_target(
             roots[patch.component],
             patch,
-            b"prefix\n" + patch.before + b"suffix\n",
+            b"prefix\n" + _patch_side(patch, 0) + b"suffix\n",
         )
 
     source_build.apply_windows_vs_upgrade_compatibility_patches(
@@ -171,9 +181,10 @@ def test_windows_patches_are_exact_deterministic_and_not_reentrant(
 
     for patch in source_build.WINDOWS_VS_UPGRADE_PATCHES:
         payload = targets[patch.component].read_bytes()
-        assert payload == b"prefix\n" + patch.after + b"suffix\n"
-        assert payload.count(patch.before) == 0
-        assert payload.count(patch.after) == 1
+        assert payload == b"prefix\n" + _patch_side(patch, 1) + b"suffix\n"
+        for before, after in patch.replacements:
+            assert payload.count(before) == 0
+            assert payload.count(after) == 1
 
     with pytest.raises(ValueError, match="preimage mismatch"):
         source_build.apply_windows_vs_upgrade_compatibility_patches(
@@ -181,6 +192,79 @@ def test_windows_patches_are_exact_deterministic_and_not_reentrant(
             mupdf_root,
             enforce_file_hashes=False,
         )
+
+
+def test_pymupdf_patch_canonicalizes_pipcl_windows_short_alias_root() -> None:
+    build_name = "Rastrio-PyMuPDF-build-lkdraj5f"
+    short_root = (
+        rf"C:\Users\RUNNER~1\AppData\Local\Temp\{build_name}"
+        r"\pymupdf\pymupdf-1.28.0"
+    )
+    canonical_root = (
+        rf"C:\Users\runneradmin\AppData\Local\Temp\{build_name}"
+        r"\pymupdf\pymupdf-1.28.0"
+    )
+    destination = ntpath.join(
+        canonical_root,
+        "pymupdf",
+        "__init__.py",
+    )
+
+    assert ntpath.relpath(destination, short_root).replace("\\", "/") == (
+        "../../../../../../../runneradmin/AppData/Local/Temp/"
+        "Rastrio-PyMuPDF-build-lkdraj5f/pymupdf/pymupdf-1.28.0/"
+        "pymupdf/__init__.py"
+    )
+    assert ntpath.relpath(destination, canonical_root).replace("\\", "/") == (
+        "pymupdf/__init__.py"
+    )
+    assert any(
+        b"root = os.path.realpath(g_root)" in after
+        for _before, after in (
+            source_build.PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH.replacements
+        )
+    )
+
+
+@pytest.mark.parametrize("drift_hunk", (0, 1))
+def test_pymupdf_multi_hunk_patch_is_atomic_on_individual_drift(
+    tmp_path: Path,
+    drift_hunk: int,
+) -> None:
+    pymupdf_root = tmp_path / "pymupdf"
+    mupdf_root = tmp_path / "mupdf"
+    pymupdf_root.mkdir()
+    mupdf_root.mkdir()
+    pymupdf_patch = source_build.PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH
+    pymupdf_payload = _patch_side(pymupdf_patch, 0)
+    before, _after = pymupdf_patch.replacements[drift_hunk]
+    pymupdf_payload = pymupdf_payload.replace(
+        before,
+        b"# individual hunk drift\n",
+        1,
+    )
+    pymupdf_target = _write_patch_target(
+        pymupdf_root,
+        pymupdf_patch,
+        pymupdf_payload,
+    )
+    mupdf_patch = source_build.MUPDF_WINDOWS_LINK_DIRECTORY_PATCH
+    mupdf_payload = _patch_side(mupdf_patch, 0)
+    mupdf_target = _write_patch_target(
+        mupdf_root,
+        mupdf_patch,
+        mupdf_payload,
+    )
+
+    with pytest.raises(ValueError, match=rf"hunk {drift_hunk + 1}"):
+        source_build.apply_windows_vs_upgrade_compatibility_patches(
+            pymupdf_root,
+            mupdf_root,
+            enforce_file_hashes=False,
+        )
+
+    assert pymupdf_target.read_bytes() == pymupdf_payload
+    assert mupdf_target.read_bytes() == mupdf_payload
 
 
 @pytest.mark.parametrize("bad_component", ("PyMuPDF 1.28.0", "MuPDF 1.28.0"))
@@ -200,7 +284,7 @@ def test_windows_patches_fail_before_writing_on_source_drift(
     }
     originals: dict[Path, bytes] = {}
     for patch in source_build.WINDOWS_VS_UPGRADE_PATCHES:
-        payload = patch.before
+        payload = _patch_side(patch, 0)
         if patch.component == bad_component:
             payload = b"# source drift\n" if mutation == "missing" else payload * 2
         target = _write_patch_target(roots[patch.component], patch, payload)
@@ -274,7 +358,7 @@ def test_install_command_uses_only_extracted_local_sources(
         "pyproject.toml": b"[build-system]\n",
         "setup.py": (
             b"version_p = '1.28.0'\nversion_mupdf = '1.28.0'\n"
-            + source_build.PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH.before
+            + _patch_side(source_build.PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH, 0)
         ),
     }
     mupdf_members = {
@@ -286,7 +370,7 @@ def test_install_command_uses_only_extracted_local_sources(
         ),
         "scripts/mupdfwrap.py": b"# fixture\n",
         "scripts/wrap/__main__.py": (
-            source_build.MUPDF_WINDOWS_LINK_DIRECTORY_PATCH.before
+            _patch_side(source_build.MUPDF_WINDOWS_LINK_DIRECTORY_PATCH, 0)
         ),
     }
     pymupdf_archive = tmp_path / source_build.PYMUPDF_SOURCE.filename
@@ -437,7 +521,7 @@ def test_verified_windows_wheel_build_uses_only_local_sources(
         "pyproject.toml": b"[build-system]\n",
         "setup.py": (
             b"version_p = '1.28.0'\nversion_mupdf = '1.28.0'\n"
-            + source_build.PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH.before
+            + _patch_side(source_build.PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH, 0)
         ),
     }
     mupdf_members = {
@@ -449,7 +533,7 @@ def test_verified_windows_wheel_build_uses_only_local_sources(
         ),
         "scripts/mupdfwrap.py": b"# fixture\n",
         "scripts/wrap/__main__.py": (
-            source_build.MUPDF_WINDOWS_LINK_DIRECTORY_PATCH.before
+            _patch_side(source_build.MUPDF_WINDOWS_LINK_DIRECTORY_PATCH, 0)
         ),
     }
     pymupdf_archive = tmp_path / source_build.PYMUPDF_SOURCE.filename
@@ -472,19 +556,25 @@ def test_verified_windows_wheel_build_uses_only_local_sources(
         assert check
         calls.append((command, env))
         pymupdf_root = Path(command[-1])
-        assert (
-            source_build.PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH.after
-            in (pymupdf_root / "setup.py").read_bytes()
+        setup_source = (pymupdf_root / "setup.py").read_bytes()
+        assert all(
+            after in setup_source
+            for _before, after in (
+                source_build.PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH.replacements
+            )
         )
         mupdf_root = (
             pymupdf_root / source_build.MUPDF_BUILD_REFERENCE
         ).resolve()
-        assert (
-            source_build.MUPDF_WINDOWS_LINK_DIRECTORY_PATCH.after
-            in (
-                mupdf_root
-                / source_build.MUPDF_WINDOWS_LINK_DIRECTORY_PATCH.relative_path
-            ).read_bytes()
+        mupdf_source = (
+            mupdf_root
+            / source_build.MUPDF_WINDOWS_LINK_DIRECTORY_PATCH.relative_path
+        ).read_bytes()
+        assert all(
+            after in mupdf_source
+            for _before, after in (
+                source_build.MUPDF_WINDOWS_LINK_DIRECTORY_PATCH.replacements
+            )
         )
         destination = Path(command[command.index("--wheel-dir") + 1])
         destination.mkdir(parents=True, exist_ok=True)
@@ -612,10 +702,24 @@ def test_wheel_verifier_requires_exact_windows_native_members(
         source_build.verify_built_wheel(wheel, host="windows-x64")
 
 
-def test_wheel_verifier_rejects_unsafe_member_paths(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "member",
+    (
+        "../outside.txt",
+        (
+            "../../../../../../../runneradmin/AppData/Local/Temp/"
+            "Rastrio-PyMuPDF-build-lkdraj5f/pymupdf/pymupdf-1.28.0/"
+            "pymupdf/__init__.py"
+        ),
+    ),
+)
+def test_wheel_verifier_rejects_unsafe_member_paths(
+    tmp_path: Path,
+    member: str,
+) -> None:
     wheel = tmp_path / "PyMuPDF-1.28.0-cp310-abi3-win_amd64.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
-        archive.writestr("../outside.txt", b"unsafe")
+        archive.writestr(member, b"unsafe")
 
     with pytest.raises(ValueError, match="unsafe member path"):
         source_build.verify_built_wheel(wheel, host="windows-x64")

@@ -26,7 +26,7 @@ below, the source bundle and this manifest must be updated before publication.
 
 | Windows compatibility patch | Target | SHA-256 |
 | --- | --- | --- |
-| `pymupdf-1.28.0-windows-vs-upgrade-lib-path.patch` | `pymupdf-1.28.0/setup.py` | `e0a76b8f2a3c3fe3fed87a5e0158e26cc13ed352bd015407d3086798d536dfa2` |
+| `pymupdf-1.28.0-windows-vs-upgrade-lib-path.patch` | `pymupdf-1.28.0/setup.py` | `868c2296f3fcf871bb2e962e5753274742db591db349370aa017a8c8a619910f` |
 | `mupdf-1.28.0-windows-vs-upgrade-link-path.patch` | `mupdf-1.28.0-source/scripts/wrap/__main__.py` | `e3fc34f2dd3189e4b97e5775006e012ac277711153830a6e607033a32f0a007c` |
 
 Both release builds compile PyMuPDF 1.28.0 locally from the listed PyMuPDF
@@ -34,14 +34,16 @@ source distribution and MuPDF 1.28.0 source release. The Windows workflow
 downloads and hash-verifies both archives, checks their pinned sizes,
 archive layouts, and version headers, and then compiles one x64 wheel offline
 from those verified local sources. Before compilation it verifies both patch
-files, requires the exact upstream target-file SHA-256 and one exact preimage,
-applies the patches only inside the temporary extraction, and verifies the
-resulting target-file SHA-256. The patches make the MuPDF linker and PyMuPDF
-wheel assembler consistently use Visual Studio's upgraded parallel build
-tree. Cached official archives remain unchanged. The final wheelhouse inventory
-records the resulting wheel, and the installed and packaged runtime must report
-PyMuPDF 1.28.0, MuPDF 1.28.0, and the expected relative MuPDF source location.
-The PyMuPDF source distribution does not contain MuPDF's source, so both
+files, requires the exact upstream target-file SHA-256 and every exact patch
+hunk preimage, applies the patches only inside the temporary extraction, and
+verifies the resulting target-file SHA-256. The patches make the MuPDF linker
+and PyMuPDF wheel assembler consistently use Visual Studio's upgraded parallel
+build tree, and canonicalize PyMuPDF's package root before pipcl calculates
+wheel member paths. Cached official archives remain unchanged. The final
+wheelhouse inventory records the resulting wheel, and the installed and
+packaged runtime must report PyMuPDF 1.28.0, MuPDF 1.28.0, and the expected
+relative MuPDF source location. The PyMuPDF source distribution does not
+contain MuPDF's source, so both
 AGPL-covered archives are included. The official MuPDF source release is used
 instead of an automatically generated Git tag archive because the upstream
 repository uses submodules.

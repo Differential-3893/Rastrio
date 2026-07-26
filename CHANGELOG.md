@@ -19,6 +19,9 @@ This file records user-visible and distribution-relevant changes to Rastrio.
 
 - Corrected MuPDF 1.28.0 and PyMuPDF 1.28.0 Windows Visual Studio upgraded-tree
   path mismatches with exact, hash-verified corresponding-source patches.
+- Canonicalized PyMuPDF's Windows build root before pipcl creates wheel member
+  paths, preventing 8.3 temporary-directory aliases from producing unsafe
+  traversal-shaped archive names.
 
 ## 0.3.1 - 2026-07-18
 

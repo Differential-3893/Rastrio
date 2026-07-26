@@ -133,7 +133,7 @@ def test_compatibility_patch_metadata_and_bytes_are_exact() -> None:
             "PyMuPDF 1.28.0",
             "pymupdf-1.28.0-windows-vs-upgrade-lib-path.patch",
             "pymupdf-1.28.0/setup.py",
-            "e0a76b8f2a3c3fe3fed87a5e0158e26cc13ed352bd015407d3086798d536dfa2",
+            "868c2296f3fcf871bb2e962e5753274742db591db349370aa017a8c8a619910f",
         ),
         (
             "MuPDF 1.28.0",
