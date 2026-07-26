@@ -706,11 +706,11 @@ class MainWindow(QMainWindow):
         status_row.setSpacing(8)
         status_row.addWidget(self.status_dot)
         status_row.addWidget(self.status_label, 1)
+        status_row.addWidget(self.reveal_button)
         content_layout.addLayout(status_row)
 
         action_row = QHBoxLayout()
         action_row.setSpacing(10)
-        action_row.addWidget(self.reveal_button)
         action_row.addStretch(1)
         action_row.addWidget(self.cancel_button)
         action_row.addWidget(self.convert_button)
@@ -851,7 +851,6 @@ class MainWindow(QMainWindow):
                 font-weight: 600;
             }
             QPushButton#primaryButton {
-                min-width: 142px;
                 color: #ffffff;
                 background: #2f6fe4;
                 border: 1px solid #285fc4;
@@ -998,7 +997,6 @@ class MainWindow(QMainWindow):
                 font-weight: 600;
             }
             QPushButton#primaryButton {
-                min-width: 142px;
                 color: #ffffff;
                 background: #3f7aec;
                 border: 1px solid #5a8ff2;

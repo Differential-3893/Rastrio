@@ -826,7 +826,8 @@ def test_raw_exclusive_copy_opens_both_files_in_binary_mode(
     destination = tmp_path / "binary-destination.pptx"
     source.write_bytes(b"PK\\r\\n\x1a\x00binary-payload")
     real_open = converter.os.open
-    binary_flag = 1 << 29
+    native_binary_flag = getattr(converter.os, "O_BINARY", 0)
+    binary_flag = native_binary_flag or (1 << 29)
     observed_flags: list[int] = []
 
     def recording_open(  # type: ignore[no-untyped-def]
@@ -837,7 +838,7 @@ def test_raw_exclusive_copy_opens_both_files_in_binary_mode(
         dir_fd=None,
     ):
         observed_flags.append(flags)
-        native_flags = flags & ~binary_flag
+        native_flags = flags if native_binary_flag else flags & ~binary_flag
         if dir_fd is None:
             return real_open(path, native_flags, mode)
         return real_open(path, native_flags, mode, dir_fd=dir_fd)

@@ -369,6 +369,10 @@ def tree_paths(root: Path):  # type: ignore[no-untyped-def]
 
 def clear_release_metadata(root: Path) -> None:
     """Remove metadata that can hide or quarantine local release artifacts."""
+    if sys.platform != "darwin":
+        return
+    hidden_flag = getattr(stat, "UF_HIDDEN", 0)
+    change_flags = getattr(os, "chflags", None)
     for path in tree_paths(root):
         attributes = path_xattrs(path)
         for attribute in set(FORBIDDEN_XATTRS) & attributes:
@@ -381,18 +385,22 @@ def clear_release_metadata(root: Path) -> None:
                     errno.ENOTSUP,
                 }:
                     raise
-        if path.is_symlink() or not hasattr(stat, "UF_HIDDEN"):
+        if path.is_symlink() or not hidden_flag or change_flags is None:
             continue
         details = path.stat(follow_symlinks=False)
-        if details.st_flags & stat.UF_HIDDEN:
-            os.chflags(
+        current_flags = getattr(details, "st_flags", 0)
+        if current_flags & hidden_flag:
+            change_flags(
                 path,
-                details.st_flags & ~stat.UF_HIDDEN,
+                current_flags & ~hidden_flag,
                 follow_symlinks=False,
             )
 
 
 def metadata_problems(root: Path) -> list[str]:
+    if sys.platform != "darwin":
+        return []
+    hidden_flag = getattr(stat, "UF_HIDDEN", 0)
     problems: list[str] = []
     for path in tree_paths(root):
         relative = "." if path == root else str(path.relative_to(root))
@@ -400,9 +408,14 @@ def metadata_problems(root: Path) -> list[str]:
         for attribute in FORBIDDEN_XATTRS:
             if attribute in attributes:
                 problems.append(f"{relative}: {attribute}")
-        if path.is_symlink() or not hasattr(stat, "UF_HIDDEN"):
+        if path.is_symlink() or not hidden_flag:
             continue
-        if path.stat(follow_symlinks=False).st_flags & stat.UF_HIDDEN:
+        current_flags = getattr(
+            path.stat(follow_symlinks=False),
+            "st_flags",
+            0,
+        )
+        if current_flags & hidden_flag:
             problems.append(f"{relative}: UF_HIDDEN")
     return problems
 

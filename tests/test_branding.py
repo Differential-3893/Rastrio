@@ -307,13 +307,26 @@ def test_release_metadata_checks_are_safe_noops_outside_macos(
     def reject_libc_access(*_args, **_kwargs):  # type: ignore[no-untyped-def]
         raise AssertionError("non-macOS metadata checks must not load macOS libc")
 
+    def reject_tree_traversal(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("non-macOS metadata checks must not walk the tree")
+
+    def reject_stat_access(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("non-macOS metadata checks must not stat paths")
+
     monkeypatch.setattr(publish_release.sys, "platform", "win32")
     monkeypatch.setattr(publish_release.ctypes, "CDLL", reject_libc_access)
+    monkeypatch.setattr(
+        publish_release,
+        "tree_paths",
+        reject_tree_traversal,
+    )
 
-    assert publish_release.path_xattrs(release) == set()
-    publish_release.remove_xattr(release, "com.apple.quarantine")
-    publish_release.clear_release_metadata(release)
-    assert publish_release.metadata_problems(release) == []
+    with monkeypatch.context() as access_guard:
+        access_guard.setattr(Path, "stat", reject_stat_access)
+        assert publish_release.path_xattrs(release) == set()
+        publish_release.remove_xattr(release, "com.apple.quarantine")
+        publish_release.clear_release_metadata(release)
+        assert publish_release.metadata_problems(release) == []
     publish_release.verify_release_set(release, TEST_VERSION)
 
 

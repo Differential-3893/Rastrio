@@ -9,11 +9,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pymupdf
 import pytest
 from pptx import Presentation
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import (
     QAccessible,
     QAccessibleActionInterface,
     QFileOpenEvent,
+    QFont,
     QIcon,
 )
 from PySide6.QtWidgets import QLabel
@@ -285,44 +286,61 @@ def test_window_content_remains_accessible_at_supported_sizes(
     size: tuple[int, int],
     scheme: Qt.ColorScheme,
 ) -> None:
-    window = MainWindow()
-    window.apply_color_scheme(scheme)
-    if size == (500, 400):
-        window.quality_combo.setCurrentIndex(window.quality_combo.count() - 1)
-        window.estimate_label.setText(
-            "Estimated first page: 123,456 × 123,456 px"
-        )
-        window.output_edit.setText(
-            str(
-                Path.home()
-                / "Presentations with a deliberately long folder name"
-                / "A deliberately long presentation filename.pptx"
+    original_font = QFont(application.font())
+    window: MainWindow | None = None
+    try:
+        if size == (500, 400):
+            large_font = QFont(original_font)
+            large_font.setPointSize(17)
+            application.setFont(large_font)
+
+        window = MainWindow()
+        window.apply_color_scheme(scheme)
+        if size == (500, 400):
+            window.quality_combo.setCurrentIndex(window.quality_combo.count() - 1)
+            window.estimate_label.setText(
+                "Estimated first page: 123,456 × 123,456 px"
             )
-        )
-        window.status_label.setText(
-            "Finishing the current page, then preparing the PowerPoint file…"
-        )
-        window.reveal_button.setVisible(True)
-    window.resize(*size)
-    window.show()
-    application.processEvents()
-
-    assert not window.grab().isNull()
-    assert window.scroll_area.frameWidth() == 0
-    assert window.scroll_area.widget().width() <= (
-        window.scroll_area.viewport().width()
-    )
-    assert window.scroll_area.horizontalScrollBar().maximum() == 0
-    if size == (500, 400):
-        assert window.scroll_area.verticalScrollBar().maximum() > 0
-        window.scroll_area.ensureWidgetVisible(window.convert_button)
+            window.output_edit.setText(
+                str(
+                    Path.home()
+                    / "Presentations with a deliberately long folder name"
+                    / "A deliberately long presentation filename.pptx"
+                )
+            )
+            window.status_label.setText(
+                "Finishing the current page, then preparing the PowerPoint file…"
+            )
+            window.reveal_button.setVisible(True)
+        window.resize(*size)
+        window.show()
         application.processEvents()
-        assert window.convert_button.isVisibleTo(window.scroll_area.viewport())
-    else:
-        assert window.convert_button.isVisibleTo(window.scroll_area.viewport())
 
-    window.close()
-    application.processEvents()
+        assert not window.grab().isNull()
+        assert window.scroll_area.frameWidth() == 0
+        assert window.scroll_area.widget().width() <= (
+            window.scroll_area.viewport().width()
+        )
+        assert window.scroll_area.horizontalScrollBar().maximum() == 0
+        if size == (500, 400):
+            assert window.scroll_area.verticalScrollBar().maximum() > 0
+            buttons = (window.reveal_button, window.convert_button)
+        else:
+            buttons = (window.convert_button,)
+        for button in buttons:
+            window.scroll_area.ensureWidgetVisible(button)
+            application.processEvents()
+            viewport = window.scroll_area.viewport()
+            assert button.isVisibleTo(viewport)
+            assert button.width() >= button.minimumSizeHint().width()
+            top_left = button.mapTo(viewport, QPoint(0, 0))
+            assert top_left.x() >= 0
+            assert top_left.x() + button.width() <= viewport.width()
+    finally:
+        if window is not None:
+            window.close()
+        application.setFont(original_font)
+        application.processEvents()
 
 
 def test_legal_documents_are_available_from_source_tree() -> None:
