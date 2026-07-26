@@ -114,7 +114,7 @@ def _perform_self_test(report: dict[str, str]) -> int:
             f"{pymupdf.version[:2]!r}; expected {expected_pdf_engine!r}",
         )
     if (
-        sys.platform == "darwin"
+        sys.platform in {"darwin", "win32"}
         and pymupdf.mupdf_location != expected_mupdf_location
     ):
         return _self_test_failure(

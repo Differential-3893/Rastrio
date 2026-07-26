@@ -36,6 +36,18 @@ ROOT = Path(__file__).resolve().parent.parent
 TEST_VERSION = __version__
 BINARY_ARCHIVE_NAME = publish_release.binary_archive_name(TEST_VERSION)
 SOURCE_ARCHIVE_NAME = publish_release.source_archive_name(TEST_VERSION)
+MACOS_ATOMIC_PUBLICATION_ONLY = pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="renameatx_np atomic directory swaps are macOS-only",
+)
+MACOS_GENERATED_ICON_ONLY = pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="generated Dock PNG and ICNS artifacts are macOS build inputs",
+)
+MACOS_FILE_METADATA_ONLY = pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="Finder flags and Apple extended attributes are macOS-only",
+)
 
 
 def make_release_set(
@@ -285,6 +297,46 @@ def test_release_set_requires_both_versioned_archives_and_checksums(
         publish_release.verify_release_set(release, TEST_VERSION)
 
 
+def test_release_metadata_checks_are_safe_noops_outside_macos(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = tmp_path / "release"
+    make_release_set(release, b"binary", b"source")
+
+    def reject_libc_access(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("non-macOS metadata checks must not load macOS libc")
+
+    monkeypatch.setattr(publish_release.sys, "platform", "win32")
+    monkeypatch.setattr(publish_release.ctypes, "CDLL", reject_libc_access)
+
+    assert publish_release.path_xattrs(release) == set()
+    publish_release.remove_xattr(release, "com.apple.quarantine")
+    publish_release.clear_release_metadata(release)
+    assert publish_release.metadata_problems(release) == []
+    publish_release.verify_release_set(release, TEST_VERSION)
+
+
+def test_sync_file_uses_a_writable_descriptor_for_portable_fsync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "release.zip"
+    target.write_bytes(b"release")
+    original_open = publish_release.os.open
+    observed_flags: list[int] = []
+
+    def tracked_open(path, flags, *args):  # type: ignore[no-untyped-def]
+        observed_flags.append(flags)
+        return original_open(path, flags, *args)
+
+    monkeypatch.setattr(publish_release.os, "open", tracked_open)
+    publish_release.sync_file(target)
+
+    assert len(observed_flags) == 1
+    assert observed_flags[0] & os.O_RDWR == os.O_RDWR
+
+
 def test_source_archive_is_deterministic_complete_and_excludes_build_outputs(
     tmp_path: Path,
 ) -> None:
@@ -436,6 +488,7 @@ def test_final_verifier_rejects_a_coherently_replaced_release_pair(
         )
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_replaces_the_whole_dist_directory(
     tmp_path: Path,
 ) -> None:
@@ -452,6 +505,7 @@ def test_atomic_publication_replaces_the_whole_dist_directory(
     assert not list(tmp_path.glob(".dist-publish-*"))
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_syncs_files_and_directory_entries(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -497,6 +551,7 @@ def test_atomic_publication_failure_before_swap_preserves_previous_dist(
     assert not list(tmp_path.glob(".dist-publish-*"))
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_rolls_back_a_post_swap_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -524,6 +579,7 @@ def test_atomic_publication_rolls_back_a_post_swap_failure(
     assert not list(tmp_path.glob(".dist-publish-*"))
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_rolls_back_a_failed_post_publish_verifier(
     tmp_path: Path,
 ) -> None:
@@ -549,6 +605,7 @@ def test_atomic_publication_rolls_back_a_failed_post_publish_verifier(
     assert not list(tmp_path.glob(".dist-publish-*"))
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_preserves_previous_dist_if_rollback_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -588,11 +645,10 @@ def test_atomic_publication_preserves_previous_dist_if_rollback_fails(
     assert (destination / BINARY_ARCHIVE_NAME).read_bytes() == b"new archive"
 
 
+@MACOS_FILE_METADATA_ONLY
 def test_release_metadata_cleanup_removes_quarantine_and_hidden_flag(
     tmp_path: Path,
 ) -> None:
-    if not hasattr(stat, "UF_HIDDEN"):
-        pytest.skip("macOS file flags are unavailable")
     release = tmp_path / "release"
     make_release_set(release, b"archive")
     archive = release / BINARY_ARCHIVE_NAME
@@ -636,6 +692,7 @@ def test_brand_artwork_is_opaque_full_bleed_1024_png() -> None:
         assert rgba.getchannel("A").getextrema() == (255, 255)
 
 
+@MACOS_GENERATED_ICON_ONLY
 def test_dock_icon_master_uses_the_calibrated_macos_squircle() -> None:
     master_path = resource_path(APP_ICON_NAME)
     assert master_path == ROOT / "assets" / APP_ICON_NAME
@@ -645,6 +702,7 @@ def test_dock_icon_master_uses_the_calibrated_macos_squircle() -> None:
         assert shape_bbox(image) == EXPECTED_SHAPE_BBOX
 
 
+@MACOS_GENERATED_ICON_ONLY
 def test_dock_icon_master_is_generated_deterministically() -> None:
     artwork = load_artwork(ROOT / "assets" / BRAND_ARTWORK_NAME)
     first = png_bytes(make_icon_master(artwork))
@@ -653,6 +711,7 @@ def test_dock_icon_master_is_generated_deterministically() -> None:
     assert first == (ROOT / "assets" / APP_ICON_NAME).read_bytes()
 
 
+@MACOS_GENERATED_ICON_ONLY
 def test_icns_generation_is_deterministic() -> None:
     master = ROOT / "assets" / APP_ICON_NAME
     images = icon_images(master)

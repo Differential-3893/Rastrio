@@ -82,7 +82,6 @@ a = Analysis(
     pathex=[str(root)],
     binaries=[],
     datas=[
-        (str(root / "assets" / "Rastrio-1024.png"), "assets"),
         (str(root / "assets" / "Rastrio-artwork-1024.png"), "assets"),
         (str(root / "assets" / "Rastrio.ico"), "assets"),
         *((str(root / document), "legal") for document in legal_documents),

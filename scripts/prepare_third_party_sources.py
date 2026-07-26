@@ -485,7 +485,7 @@ def create_bundle(
                     archive.open(info, "w") as bundled,
                 ):
                     shutil.copyfileobj(source, bundled, DOWNLOAD_BLOCK_SIZE)
-        with temporary.open("rb") as stream:
+        with temporary.open("r+b") as stream:
             os.fsync(stream.fileno())
         os.replace(temporary, destination)
         destination.chmod(0o644)

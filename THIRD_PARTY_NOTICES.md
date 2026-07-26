@@ -89,12 +89,13 @@ GNU AGPL version 3 text is reproduced in `LICENSE`. The corresponding source
 arrangements for Rastrio and bundled AGPL-covered components are described in
 `SOURCE_OFFER.md`.
 
-The verified macOS arm64 package builds PyMuPDF from the conveyed PyMuPDF and
-MuPDF source archives. The Windows x64 beta uses the pinned official PyPI
-wheel, records its SHA-256 in the Windows wheelhouse inventory, and verifies
-the PyMuPDF and MuPDF runtime identifiers before packaging. Both platform
-release paths convey the matching PyMuPDF 1.28.0 and MuPDF 1.28.0 source
-archives; a version or inventory mismatch blocks publication.
+The verified macOS arm64 package and Windows x64 beta both build PyMuPDF from
+the conveyed PyMuPDF and MuPDF source archives. The Windows build creates its
+own x64 wheel from those verified sources, records that wheel's SHA-256 in the
+final wheelhouse inventory, and verifies the PyMuPDF version, MuPDF version,
+and stable source-build provenance before packaging. Neither platform release
+path substitutes an unrelated prebuilt PyMuPDF binary. A source, runtime, or
+inventory mismatch blocks publication.
 
 Artifex, MuPDF, and their logos and marks belong to their respective owners.
 No commercial Artifex license is asserted by this distribution.

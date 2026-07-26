@@ -255,9 +255,22 @@ def verify_source_archive(
     expected_version: str,
     temporary: Path,
 ) -> None:
-    run_checked(["/usr/bin/unzip", "-tq", str(archive_path)])
     archive_root = source_root_name(expected_version)
-    with zipfile.ZipFile(archive_path) as archive:
+    try:
+        archive = zipfile.ZipFile(archive_path)
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"source ZIP is invalid: {archive_path}") from exc
+    with archive:
+        try:
+            corrupt_member = archive.testzip()
+        except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+            raise ValueError(
+                f"source ZIP integrity check failed: {archive_path}"
+            ) from exc
+        if corrupt_member is not None:
+            raise ValueError(
+                f"source ZIP contains a corrupt member: {corrupt_member}"
+            )
         infos = archive.infolist()
         names = [info.filename for info in infos]
         if len(names) != len(set(names)):

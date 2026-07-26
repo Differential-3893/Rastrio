@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import zipfile
 
 from PIL import Image
@@ -60,8 +61,21 @@ def test_windows_spec_is_onedir_windowed_x64_packaging() -> None:
     assert 'contents_directory="_internal"' in spec
     assert 'icon=str(root / "assets" / "Rastrio.ico")' in spec
     assert 'manifest=str(root / "assets" / "Rastrio.exe.manifest")' in spec
+    assert 'root / "assets" / "Rastrio-1024.png"' not in spec
     assert "BUNDLE(" not in spec
     assert "COLLECT(" in spec
+    gui = (ROOT / "rastrio_app" / "gui.py").read_text(encoding="utf-8")
+    assert (
+        'APP_ICON_NAME = "Rastrio.ico" if sys.platform == "win32" '
+        'else "Rastrio-1024.png"'
+    ) in gui
+    verifier = (ROOT / "scripts" / "verify_windows_release.py").read_text(
+        encoding="utf-8"
+    )
+    expected_assets = verifier.split("expected_assets = (", 1)[1].split(")", 1)[0]
+    assert '"Rastrio.ico"' in expected_assets
+    assert '"Rastrio-artwork-1024.png"' in expected_assets
+    assert "Rastrio-1024.png" not in expected_assets
 
 
 def test_windows_lock_is_exact_and_contains_packaging_requirements() -> None:
@@ -73,6 +87,39 @@ def test_windows_lock_is_exact_and_contains_packaging_requirements() -> None:
     assert locked["pyside6-essentials"] == "6.11.1"
     assert locked["pefile"] == "2024.8.26"
     assert locked["pywin32-ctypes"] == "0.2.3"
+    assert locked["libclang"] == "18.1.1"
+    assert locked["pipcl"] == "12"
+    assert locked["swig"] == "4.4.1"
+
+
+def test_windows_pdf_engine_runtime_requires_exact_source_provenance() -> None:
+    expected = SimpleNamespace(
+        version=("1.28.0", "1.28.0", "fixture"),
+        mupdf_location="../../mupdf/mupdf-1.28.0-source",
+    )
+    assert windows_release.verify_pdf_engine_runtime(expected) == {
+        "pymupdf": "1.28.0",
+        "mupdf": "1.28.0",
+        "mupdf_location": "../../mupdf/mupdf-1.28.0-source",
+    }
+
+    wrong_engine = SimpleNamespace(
+        version=("1.28.0", "1.29.0", "fixture"),
+        mupdf_location="../../mupdf/mupdf-1.28.0-source",
+    )
+    with pytest.raises(ValueError, match="does not match corresponding source"):
+        windows_release.verify_pdf_engine_runtime(wrong_engine)
+
+    wrong_location = SimpleNamespace(
+        version=("1.28.0", "1.28.0", "fixture"),
+        mupdf_location=r"..\..\mupdf\mupdf-1.28.0-source",
+    )
+    with pytest.raises(ValueError, match="provenance is unstable"):
+        windows_release.verify_pdf_engine_runtime(wrong_location)
+
+    app_source = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert 'sys.platform in {"darwin", "win32"}' in app_source
+    assert "pymupdf.mupdf_location != expected_mupdf_location" in app_source
 
 
 def test_wheelhouse_inventory_is_exact_sorted_and_recheckable(
@@ -473,27 +520,64 @@ def test_windows_workflow_builds_without_release_permissions() -> None:
     assert "--only-binary=:all:" in workflow
     assert "--no-index" in workflow
     assert "WINDOWS_WHEELHOUSE_SHA256SUMS.txt" in workflow
-    assert workflow.count("wheelhouse-inventory") == 3
+    assert workflow.count("wheelhouse-inventory") == 5
     assert workflow.count(
         "python -I -S scripts/verify_windows_release.py wheelhouse-inventory"
-    ) == 2
+    ) == 4
     assert "--require-packaging" in workflow
     download_step = workflow.split(
-        "- name: Download the exact wheel set and record provenance", 1
-    )[1].split("- name: Install only from the verified wheelhouse", 1)[0]
-    assert download_step.index("pip download") < download_step.index(
-        "wheelhouse-inventory"
-    )
+        "- name: Download and inventory locked binary wheels except PyMuPDF", 1
+    )[1].split("- name: Install pinned PDF source-build prerequisites", 1)[0]
+    assert "pip download" in download_step
+    assert "requirements-binary-wheels.txt" in download_step
+    assert "PyMuPDF==1\\.28\\.0" in download_step
+    assert "official PyMuPDF wheel must not enter" in download_step
+    assert download_step.count("wheelhouse-inventory") == 2
+    assert "BINARY_WHEELHOUSE_SHA256SUMS.txt" in download_step
     assert "pip install" not in download_step
     assert "--require-packaging" not in download_step
+    prerequisite_step = workflow.split(
+        "- name: Install pinned PDF source-build prerequisites", 1
+    )[1].split("- name: Build PyMuPDF against the verified MuPDF source", 1)[0]
+    for requirement in (
+        "pip==26.1.2",
+        "setuptools==82.0.1",
+        "libclang==18.1.1",
+        "pipcl==12",
+        "swig==4.4.1",
+    ):
+        assert requirement in prerequisite_step
+    assert "--no-index" in prerequisite_step
+    build_step = workflow.split(
+        "- name: Build PyMuPDF against the verified MuPDF source", 1
+    )[1].split("- name: Record and recheck the final wheelhouse", 1)[0]
+    assert "timeout-minutes: 25" in build_step
+    assert "scripts/install_pymupdf_from_source.py" in build_step
+    assert "--wheel-directory wheelhouse" in build_step
+    inventory_step = workflow.split(
+        "- name: Record and recheck the final wheelhouse", 1
+    )[1].split("- name: Install only from the recorded final wheelhouse", 1)[0]
+    assert inventory_step.count("wheelhouse-inventory") == 2
     install_step = workflow.split(
-        "- name: Install only from the verified wheelhouse", 1
-    )[1].split("- name: Run the complete test suite", 1)[0]
+        "- name: Install only from the recorded final wheelhouse", 1
+    )[1].split("- name: Generate and verify the Windows application icon", 1)[0]
     assert install_step.index("--editable .") < install_step.index(
         "--require-packaging"
     )
     assert install_step.index("--require-packaging") < install_step.index(
         "check-environment"
+    )
+    icon_step = workflow.split(
+        "- name: Generate and verify the Windows application icon", 1
+    )[1].split("- name: Run the complete test suite", 1)[0]
+    assert icon_step.count("scripts/make_ico.py") == 2
+    assert "assets/Rastrio-artwork-1024.png" in icon_step
+    assert "assets/Rastrio.ico" in icon_step
+    assert "--check" in icon_step
+    assert workflow.index(
+        "- name: Generate and verify the Windows application icon"
+    ) < workflow.index(
+        "- name: Run the complete test suite with live diagnostics"
     )
     test_step = workflow.split(
         "- name: Run the complete test suite with live diagnostics", 1
@@ -504,7 +588,8 @@ def test_windows_workflow_builds_without_release_permissions() -> None:
     assert "--grace-seconds 8" in test_step
     assert "--verbosity=2" in test_step
     assert "--capture=no" in test_step
-    assert "--full-trace" in test_step
+    assert "--showlocals" not in test_step
+    assert "--full-trace" not in test_step
     assert "faulthandler_timeout=540" in test_step
     assert "actions/checkout@v6" in workflow
     assert "actions/upload-artifact@v7" in workflow
@@ -522,6 +607,10 @@ def test_build_script_uses_fresh_extraction_report_contract() -> None:
     assert script.count('"--run-self-test"') == 2
     assert "windows-verification-report.json" in script
     assert "SHA256SUMS.txt" in script
+    assert "scripts/make_app_icon.py" not in script
+    assert script.index("scripts/make_ico.py") < script.index(
+        '"-m", "PyInstaller"'
+    )
 
 
 def test_build_script_removes_only_stale_windows_release_outputs() -> None:

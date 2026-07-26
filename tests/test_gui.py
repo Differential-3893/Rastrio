@@ -10,7 +10,12 @@ import pymupdf
 import pytest
 from pptx import Presentation
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAccessible, QAccessibleActionInterface, QFileOpenEvent
+from PySide6.QtGui import (
+    QAccessible,
+    QAccessibleActionInterface,
+    QFileOpenEvent,
+    QIcon,
+)
 from PySide6.QtWidgets import QLabel
 
 import rastrio_app.gui as gui_module
@@ -129,6 +134,21 @@ def test_windows_onedir_resources_are_resolved_from_internal_directory(
     assert legal_resource_path("WINDOWS_TEST.md") == legal_document
 
 
+@pytest.mark.skipif(
+    gui_module.sys.platform != "win32",
+    reason="Windows Qt icon integration is unavailable",
+)
+def test_windows_application_icon_is_loadable_by_qt(
+    application: RastrioApplication,
+) -> None:
+    assert gui_module.APP_ICON_NAME == "Rastrio.ico"
+    icon_path = resource_path(gui_module.APP_ICON_NAME)
+    assert icon_path.is_file()
+    icon = QIcon(str(icon_path))
+    assert not icon.isNull()
+    assert not icon.pixmap(32, 32).isNull()
+
+
 @pytest.mark.parametrize(
     ("start_result", "expected"),
     [
@@ -163,13 +183,15 @@ def test_show_in_folder_normalizes_qprocess_result_and_preserves_windows_path(
     monkeypatch.setattr(gui_module, "_windows_explorer_path", lambda: explorer)
 
     assert show_in_folder(result) is expected
-    assert calls == [
-        (
-            str(explorer),
-            [f"/select,{gui_module.QDir.toNativeSeparators(str(result.resolve()))}"],
-        )
-    ]
-    assert len(calls[0][1]) == 1
+    assert len(calls) == 1
+    program, arguments = calls[0]
+    assert Path(program).resolve() == explorer.resolve()
+    assert len(arguments) == 1
+    selector, selected_path = arguments[0].split(",", 1)
+    assert selector == "/select"
+    assert Path(gui_module.QDir.fromNativeSeparators(selected_path)).resolve() == (
+        result.resolve()
+    )
 
 
 def test_show_in_folder_fails_without_a_trusted_windows_explorer(
@@ -225,7 +247,12 @@ def test_show_in_folder_uses_finder_on_macos(
     monkeypatch.setattr(gui_module, "QProcess", FakeProcess)
 
     assert show_in_folder(result)
-    assert calls == [("/usr/bin/open", ["-R", str(result.resolve())])]
+    assert len(calls) == 1
+    program, arguments = calls[0]
+    assert program == "/usr/bin/open"
+    assert len(arguments) == 2
+    assert arguments[0] == "-R"
+    assert Path(arguments[1]).resolve() == result.resolve()
 
 
 def test_show_in_folder_opens_parent_on_other_platforms(
@@ -246,7 +273,9 @@ def test_show_in_folder_opens_parent_on_other_platforms(
     monkeypatch.setattr(gui_module, "QDesktopServices", FakeDesktopServices)
 
     assert show_in_folder(result)
-    assert [url.toLocalFile() for url in opened_urls] == [str(tmp_path.resolve())]
+    assert len(opened_urls) == 1
+    assert opened_urls[0].isLocalFile()
+    assert Path(opened_urls[0].toLocalFile()).resolve() == tmp_path.resolve()
 
 
 @pytest.mark.parametrize("size", [(500, 400), (760, 680)])
@@ -258,12 +287,31 @@ def test_window_content_remains_accessible_at_supported_sizes(
 ) -> None:
     window = MainWindow()
     window.apply_color_scheme(scheme)
+    if size == (500, 400):
+        window.quality_combo.setCurrentIndex(window.quality_combo.count() - 1)
+        window.estimate_label.setText(
+            "Estimated first page: 123,456 × 123,456 px"
+        )
+        window.output_edit.setText(
+            str(
+                Path.home()
+                / "Presentations with a deliberately long folder name"
+                / "A deliberately long presentation filename.pptx"
+            )
+        )
+        window.status_label.setText(
+            "Finishing the current page, then preparing the PowerPoint file…"
+        )
+        window.reveal_button.setVisible(True)
     window.resize(*size)
     window.show()
     application.processEvents()
 
     assert not window.grab().isNull()
     assert window.scroll_area.frameWidth() == 0
+    assert window.scroll_area.widget().width() <= (
+        window.scroll_area.viewport().width()
+    )
     assert window.scroll_area.horizontalScrollBar().maximum() == 0
     if size == (500, 400):
         assert window.scroll_area.verticalScrollBar().maximum() > 0

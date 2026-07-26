@@ -118,7 +118,8 @@ startup item, PDF association, or uninstaller.
 
 Before any upload:
 
-1. Verify the native x64 Python 3.14 environment and locked dependencies.
+1. Verify the native x64 Python 3.14 environment, locked dependencies, and the
+   locally source-built PyMuPDF 1.28.0 / MuPDF 1.28.0 runtime provenance.
 2. Run unit tests, offscreen GUI checks, and the packaged self-test.
 3. Extract the generated ZIP into a fresh directory and verify that copy.
 4. Confirm the PE manifest is `asInvoker`, DPI-aware, long-path-aware, and
@@ -151,6 +152,8 @@ described in `SOURCE_OFFER.md`. Before making the binary release public:
 
 - preserve and make available the exact PyMuPDF 1.28.0 and MuPDF 1.28.0
   corresponding source used under AGPLv3;
+- confirm the Windows PyMuPDF wheel was built from those verified archives and
+  that its SHA-256 appears in the final wheelhouse inventory;
 - preserve and make available the exact Qt/PySide6/Shiboken6 6.11.1 source used
   under LGPLv3, together with the installation/relinking information recipients
   need to exercise their LGPL rights; and

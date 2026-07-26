@@ -35,14 +35,64 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-lock-windows-x64.txt
 
-      - name: Download the exact wheel set and record provenance
+      - name: Download and inventory locked binary wheels except PyMuPDF
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path wheelhouse | Out-Null
+          $LockLines = @(Get-Content requirements-lock-windows-x64.txt)
+          $PyMuPDFPins = @(
+            $LockLines | Where-Object {
+              $_ -match '^\s*PyMuPDF==1\.28\.0\s*$'
+            }
+          )
+          if ($PyMuPDFPins.Count -ne 1) {
+            throw "Windows lock must contain exactly one PyMuPDF 1.28.0 pin."
+          }
+          $BinaryLock = Join-Path $env:RUNNER_TEMP "requirements-binary-wheels.txt"
+          $LockLines | Where-Object {
+            $_ -notmatch '^\s*PyMuPDF==1\.28\.0\s*$'
+          } | Set-Content -LiteralPath $BinaryLock -Encoding utf8NoBOM
           python -m pip download `
             --only-binary=:all: `
             --dest wheelhouse `
-            --requirement requirements-lock-windows-x64.txt
+            --requirement $BinaryLock
+          if (@(Get-ChildItem wheelhouse -Filter "pymupdf-*.whl").Count -ne 0) {
+            throw "The official PyMuPDF wheel must not enter the Windows wheelhouse."
+          }
+          $BootstrapInventory = Join-Path $env:RUNNER_TEMP "BINARY_WHEELHOUSE_SHA256SUMS.txt"
+          python -I -S scripts/verify_windows_release.py wheelhouse-inventory `
+            wheelhouse `
+            $BinaryLock `
+            $BootstrapInventory
+          python -I -S scripts/verify_windows_release.py wheelhouse-inventory `
+            wheelhouse `
+            $BinaryLock `
+            $BootstrapInventory `
+            --check
+
+      - name: Install pinned PDF source-build prerequisites
+        shell: pwsh
+        run: |
+          python -m pip install `
+            --no-index `
+            --find-links wheelhouse `
+            pip==26.1.2 `
+            setuptools==82.0.1 `
+            libclang==18.1.1 `
+            pipcl==12 `
+            swig==4.4.1
+
+      - name: Build PyMuPDF against the verified MuPDF source
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          python scripts/install_pymupdf_from_source.py `
+            --cache-directory (Join-Path $env:RUNNER_TEMP "pymupdf-sources") `
+            --wheel-directory wheelhouse
+
+      - name: Record and recheck the final wheelhouse
+        shell: pwsh
+        run: |
           python -I -S scripts/verify_windows_release.py wheelhouse-inventory `
             wheelhouse `
             requirements-lock-windows-x64.txt `
@@ -53,7 +103,7 @@ jobs:
             WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
             --check
 
-      - name: Install only from the verified wheelhouse
+      - name: Install only from the recorded final wheelhouse
         shell: pwsh
         run: |
           python -m pip install `
@@ -74,6 +124,17 @@ jobs:
             --require-packaging
           python scripts/verify_windows_release.py check-environment .
 
+      - name: Generate and verify the Windows application icon
+        shell: pwsh
+        run: |
+          python scripts/make_ico.py `
+            assets/Rastrio-artwork-1024.png `
+            assets/Rastrio.ico
+          python scripts/make_ico.py `
+            assets/Rastrio-artwork-1024.png `
+            assets/Rastrio.ico `
+            --check
+
       - name: Run the complete test suite with live diagnostics
         timeout-minutes: 12
         shell: pwsh
@@ -87,8 +148,6 @@ jobs:
             --verbosity=2 `
             -ra `
             --tb=long `
-            --showlocals `
-            --full-trace `
             --capture=no `
             --durations=25 `
             --durations-min=1.0 `

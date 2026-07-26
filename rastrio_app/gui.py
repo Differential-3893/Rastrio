@@ -68,7 +68,7 @@ from .converter import (
 )
 
 
-APP_ICON_NAME = "Rastrio-1024.png"
+APP_ICON_NAME = "Rastrio.ico" if sys.platform == "win32" else "Rastrio-1024.png"
 BRAND_ARTWORK_NAME = "Rastrio-artwork-1024.png"
 LEGAL_DIRECTORY_NAME = "legal"
 
@@ -559,15 +559,35 @@ class MainWindow(QMainWindow):
         self.quality_combo.addItem("High Quality — 300 DPI", 300)
         self.quality_combo.addItem("Maximum Quality — 450 DPI", 450)
         self.quality_combo.setCurrentIndex(1)
+        self.quality_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.quality_combo.setMinimumContentsLength(12)
+        self.quality_combo.setMinimumWidth(0)
+        self.quality_combo.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
         self.quality_combo.setAccessibleName("Rendering quality")
         self.quality_combo.currentIndexChanged.connect(self.update_estimate)
 
         self.estimate_label = QLabel("Estimated first page: —")
         self.estimate_label.setObjectName("helperText")
+        self.estimate_label.setWordWrap(True)
+        self.estimate_label.setMinimumWidth(0)
+        self.estimate_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Preferred,
+        )
 
         self.output_edit = QLineEdit()
         self.output_edit.setPlaceholderText("Output .pptx path")
         self.output_edit.setAccessibleName("Output PowerPoint path")
+        self.output_edit.setMinimumWidth(0)
+        self.output_edit.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
+        )
         self.output_edit.textChanged.connect(self._output_text_changed)
 
         self.output_button = QPushButton("Choose…")
@@ -605,6 +625,11 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("Ready")
         self.status_label.setObjectName("statusText")
         self.status_label.setWordWrap(True)
+        self.status_label.setMinimumWidth(0)
+        self.status_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Preferred,
+        )
 
         hero = QFrame()
         hero.setObjectName("hero")
@@ -624,6 +649,11 @@ class MainWindow(QMainWindow):
         )
         hero_subtitle.setObjectName("heroSubtitle")
         hero_subtitle.setWordWrap(True)
+        hero_subtitle.setMinimumWidth(0)
+        hero_subtitle.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Preferred,
+        )
         hero_copy.addWidget(hero_title)
         hero_copy.addWidget(hero_subtitle)
 

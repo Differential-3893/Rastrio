@@ -63,12 +63,13 @@ replace or rebuild the LGPL-covered components is in
 information but is not represented here as a substitute for any
 source-conveyance obligation.
 
-In particular, a Rastrio 0.4.0-beta.1 binary may be published only after the
-build has verified PyMuPDF 1.28.0 with the MuPDF 1.28.0 engine under the GNU
-AGPL 3.0 option, and Qt/PySide6/Shiboken6 6.11.1 under LGPL-3.0-only. The
-official PyMuPDF and MuPDF source archives used for the build are conveyed with
-the release; the same release set also supplies the information needed to
-exercise LGPL modification and relinking rights on the applicable platform.
+In particular, a Rastrio 0.4.0-beta.1 binary may be published only after its
+platform build has compiled and verified PyMuPDF 1.28.0 with the MuPDF 1.28.0
+engine under the GNU AGPL 3.0 option, and Qt/PySide6/Shiboken6 6.11.1 under
+LGPL-3.0-only. The official PyMuPDF and MuPDF source archives used by both
+platform build paths are conveyed with the release; the same release set also
+supplies the information needed to exercise LGPL modification and relinking
+rights on the applicable platform.
 
 The final Windows portable directory must be inventoried after PyInstaller
 packaging. Every bundled `.exe`, `.dll`, `.pyd`, Qt plug-in, Python runtime, and

@@ -573,7 +573,8 @@ def test_saved_package_and_destination_directory_are_synced(
     )
 
     assert "file" in synced_kinds
-    assert "directory" in synced_kinds
+    if os.name != "nt":
+        assert "directory" in synced_kinds
     assert len(Presentation(destination).slides) == 1
 
 
@@ -850,6 +851,7 @@ def test_raw_exclusive_copy_opens_both_files_in_binary_mode(
     assert destination.read_bytes() == source.read_bytes()
     assert len(observed_flags) >= 3
     assert all(flags & binary_flag for flags in observed_flags[:3])
+    assert observed_flags[2] & os.O_ACCMODE == os.O_WRONLY
 
 
 @pytest.mark.skipif(

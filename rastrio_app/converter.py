@@ -91,7 +91,10 @@ class ConversionResult:
 
 def _normalize_path(path: str | Path) -> Path:
     try:
-        return Path(path).expanduser().resolve()
+        raw_path = os.fspath(path)
+        if not isinstance(raw_path, str) or "\0" in raw_path:
+            raise ValueError("path must be text without embedded NUL characters")
+        return Path(raw_path).expanduser().resolve()
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         raise ConversionError("The selected file path is invalid.") from exc
 
@@ -473,7 +476,7 @@ def _copy_file_exclusive(
 def _sync_file(path: Path) -> None:
     descriptor = os.open(
         path,
-        os.O_RDONLY
+        os.O_WRONLY
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_BINARY", 0),
     )

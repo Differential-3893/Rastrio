@@ -10,8 +10,8 @@ job or describe a cross-created archive as platform-tested.
 Both platform builds use Python 3.14 and must verify:
 
 - exact dependency versions;
-- PyMuPDF and MuPDF runtime versions plus source-build provenance or the
-  pinned Windows wheel hash, as applicable;
+- PyMuPDF and MuPDF runtime versions, stable source-build provenance, and the
+  resulting platform artifact hash;
 - unit tests and an offscreen GUI self-test;
 - packaged legal resources;
 - the extracted release archive, not only the build directory; and
@@ -87,7 +87,9 @@ Repeat the final checks with:
   runner used by `.github/workflows/windows-ci.yml`
 - native x64 Python 3.14
 - PowerShell
-- network access while preparing the verified Windows wheelhouse
+- Visual Studio 2022 with the Native Desktop workload
+- network access while preparing the hash-pinned source cache and locked
+  wheelhouse
 
 Check the interpreter before building:
 
@@ -103,9 +105,12 @@ and verification pipeline.
 ### Build
 
 The repository's GitHub Actions workflow is the canonical clean build
-environment. It downloads only wheels that implement
-`requirements-lock-windows-x64.txt`, records their SHA-256 hashes, installs
-from that verified local wheelhouse, runs the tests, and then calls:
+environment. It downloads the locked binary wheels except PyMuPDF, validates
+their exact names, versions, and platform tags, and records their SHA-256
+inventory before executing build tools. It separately downloads the
+hash-pinned PyMuPDF 1.28.0 and MuPDF 1.28.0 source archives, builds a Windows
+x64 PyMuPDF wheel locally, records and rechecks the complete wheelhouse,
+installs only from that wheelhouse, runs the tests, and calls:
 
 ```powershell
 .\build_windows.ps1 -Python (Get-Command python).Source `
@@ -115,31 +120,74 @@ from that verified local wheelhouse, runs the tests, and then calls:
 For a local reproduction, first create and populate the same environment:
 
 ```powershell
-py -3.14 -m venv .venv
-$Python = (Resolve-Path .\.venv\Scripts\python.exe).Path
-New-Item -ItemType Directory -Path wheelhouse | Out-Null
+$ReproductionRoot = Join-Path `
+  ([System.IO.Path]::GetTempPath()) `
+  ("rastrio-build-" + [guid]::NewGuid().ToString("N"))
+$VirtualEnvironment = Join-Path $ReproductionRoot ".venv"
+$Wheelhouse = Join-Path $ReproductionRoot "wheelhouse"
+$SourceCache = Join-Path $ReproductionRoot "pymupdf-sources"
+$BinaryLock = Join-Path $ReproductionRoot "requirements-binary-wheels.txt"
+$BootstrapInventory = Join-Path `
+  $ReproductionRoot `
+  "BINARY_WHEELHOUSE_SHA256SUMS.txt"
+$FinalInventory = Join-Path `
+  $ReproductionRoot `
+  "WINDOWS_WHEELHOUSE_SHA256SUMS.txt"
+New-Item -ItemType Directory -Path $ReproductionRoot | Out-Null
+py -3.14 -m venv $VirtualEnvironment
+$Python = (
+  Resolve-Path (Join-Path $VirtualEnvironment "Scripts\python.exe")
+).Path
+New-Item -ItemType Directory -Path $Wheelhouse | Out-Null
+$LockLines = @(Get-Content requirements-lock-windows-x64.txt)
+$LockLines | Where-Object {
+  $_ -notmatch '^\s*PyMuPDF==1\.28\.0\s*$'
+} | Set-Content -LiteralPath $BinaryLock -Encoding utf8NoBOM
 & $Python -m pip download --only-binary=:all: `
-  --dest wheelhouse `
-  --requirement requirements-lock-windows-x64.txt
+  --dest $Wheelhouse `
+  --requirement $BinaryLock
 & $Python -I -S scripts\verify_windows_release.py wheelhouse-inventory `
-  wheelhouse `
-  requirements-lock-windows-x64.txt `
-  WINDOWS_WHEELHOUSE_SHA256SUMS.txt
+  $Wheelhouse `
+  $BinaryLock `
+  $BootstrapInventory
 & $Python -I -S scripts\verify_windows_release.py wheelhouse-inventory `
-  wheelhouse `
-  requirements-lock-windows-x64.txt `
-  WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
+  $Wheelhouse `
+  $BinaryLock `
+  $BootstrapInventory `
   --check
-& $Python -m pip install --no-index --find-links wheelhouse `
+& $Python -m pip install --no-index --find-links $Wheelhouse `
+  pip==26.1.2 setuptools==82.0.1 libclang==18.1.1 `
+  pipcl==12 swig==4.4.1
+& $Python scripts\install_pymupdf_from_source.py `
+  --cache-directory $SourceCache `
+  --wheel-directory $Wheelhouse
+& $Python -I -S scripts\verify_windows_release.py wheelhouse-inventory `
+  $Wheelhouse `
+  requirements-lock-windows-x64.txt `
+  $FinalInventory
+& $Python -I -S scripts\verify_windows_release.py wheelhouse-inventory `
+  $Wheelhouse `
+  requirements-lock-windows-x64.txt `
+  $FinalInventory `
+  --check
+& $Python -m pip install --no-index --find-links $Wheelhouse `
   --requirement requirements-lock-windows-x64.txt
-& $Python -m pip install --no-index --find-links wheelhouse `
+& $Python -m pip install --no-index --find-links $Wheelhouse `
   --no-build-isolation --no-deps --editable .
 & $Python scripts\verify_windows_release.py wheelhouse-inventory `
-  wheelhouse `
+  $Wheelhouse `
   requirements-lock-windows-x64.txt `
-  WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
+  $FinalInventory `
   --check `
   --require-packaging
+& $Python scripts\verify_windows_release.py check-environment .
+& $Python scripts\make_ico.py `
+  assets\Rastrio-artwork-1024.png `
+  assets\Rastrio.ico
+& $Python scripts\make_ico.py `
+  assets\Rastrio-artwork-1024.png `
+  assets\Rastrio.ico `
+  --check
 & $Python -u scripts\run_with_timeout.py `
   --timeout-seconds 600 `
   --grace-seconds 8 `
@@ -148,27 +196,34 @@ New-Item -ItemType Directory -Path wheelhouse | Out-Null
   --verbosity=2 `
   -ra `
   --tb=long `
-  --showlocals `
-  --full-trace `
   --capture=no `
   --durations=25 `
   --durations-min=1.0 `
   -o faulthandler_timeout=540
 .\build_windows.ps1 -Python $Python `
-  -ProvenanceInventory .\WINDOWS_WHEELHOUSE_SHA256SUMS.txt
+  -ProvenanceInventory $FinalInventory
 ```
 
+Every invocation above creates a new temporary reproduction root, including a
+new virtual environment and an empty wheelhouse. Rerun the complete block
+instead of reusing a previous `$Wheelhouse`: a stale official PyMuPDF wheel
+would invalidate the source-built runtime and the final wheelhouse inventory.
+No existing directory is deleted or silently cleaned.
+
 `build_windows.ps1` deliberately does not create or mutate the Python
-environment. It rejects an interpreter, installed distribution, or locked
-dependency that differs from the required Windows x64 configuration. It
-creates the initial wheel inventory with a dependency-free parser before
-installation, then cross-checks the same wheel names, versions, platforms, and
-hashes with the locked `packaging` implementation after the offline install. It
-streams verbose test diagnostics through a standard-library timeout wrapper,
-dumps all Python thread stacks after nine minutes, and terminates the test
+environment. It rejects an interpreter, installed distribution, PDF-engine
+runtime, or locked dependency that differs from the required Windows x64
+configuration. The workflow creates the bootstrap wheel inventory with a
+dependency-free parser before executing build prerequisites, verifies both
+source archives before compilation, then creates and rechecks the complete
+wheelhouse inventory after adding the locally built PyMuPDF wheel. After the
+offline install, the locked `packaging` implementation independently
+cross-checks the same wheel names, versions, platforms, and hashes. The tests
+stream concise live diagnostics through a standard-library timeout wrapper,
+dump all Python thread stacks after nine minutes, and terminate the test
 process tree after ten minutes instead of leaving a headless modal dialog
-blocked until the runner-level timeout. It
-validates the deterministic ICO, packages `Rastrio.exe` with
+blocked until the runner-level timeout. The build validates the deterministic
+ICO, packages `Rastrio.exe` with
 `Rastrio-Windows.spec`, checks the portable folder, creates the ZIP, extracts
 that ZIP into a fresh directory, reruns the packaged self-test, and writes the
 release checksum and verification report.

@@ -29,6 +29,8 @@ EXECUTABLE_NAME = "Rastrio.exe"
 INTERNAL_DIRECTORY = "_internal"
 WINDOWS_LOCK_NAME = "requirements-lock-windows-x64.txt"
 EXPECTED_PYTHON = (3, 14, 6)
+EXPECTED_PDF_ENGINE = ("1.28.0", "1.28.0")
+EXPECTED_MUPDF_LOCATION = "../../mupdf/mupdf-1.28.0-source"
 EXPECTED_MACHINE = 0x8664
 EXPECTED_PE32_PLUS_MAGIC = 0x20B
 EXPECTED_GUI_SUBSYSTEM = 2
@@ -148,6 +150,30 @@ def parse_lock(lock_path: Path) -> dict[str, str]:
     return locked
 
 
+def verify_pdf_engine_runtime(pymupdf_module: Any | None = None) -> dict[str, str]:
+    """Require the Windows binary to match the conveyed PDF-engine sources."""
+    if pymupdf_module is None:
+        import pymupdf as pymupdf_module
+
+    actual = tuple(pymupdf_module.version[:2])
+    if actual != EXPECTED_PDF_ENGINE:
+        raise ValueError(
+            "Windows PyMuPDF/MuPDF runtime does not match corresponding source: "
+            f"{actual!r}; expected {EXPECTED_PDF_ENGINE!r}"
+        )
+    location = str(pymupdf_module.mupdf_location)
+    if location != EXPECTED_MUPDF_LOCATION:
+        raise ValueError(
+            "Windows PyMuPDF build provenance is unstable or unexpected: "
+            f"{location!r}; expected {EXPECTED_MUPDF_LOCATION!r}"
+        )
+    return {
+        "pymupdf": actual[0],
+        "mupdf": actual[1],
+        "mupdf_location": location,
+    }
+
+
 def verify_environment(root: Path) -> dict[str, object]:
     from packaging.utils import canonicalize_name
     from packaging.version import Version
@@ -195,6 +221,7 @@ def verify_environment(root: Path) -> dict[str, object]:
         raise ValueError(f"Windows lock omits runtime dependencies: {missing_runtime}")
     if locked.get("pyinstaller") != "6.21.0":
         raise ValueError("Windows lock must pin PyInstaller 6.21.0")
+    pdf_engine = verify_pdf_engine_runtime()
 
     result = subprocess.run(
         [sys.executable, "-m", "pip", "check"],
@@ -214,6 +241,7 @@ def verify_environment(root: Path) -> dict[str, object]:
         "version": project_version,
         "lock_sha256": sha256_file(lock_path),
         "locked_distributions": len(locked),
+        "pdf_engine": pdf_engine,
     }
 
 
@@ -442,7 +470,6 @@ def verify_bundled_resources(root: Path, bundle: Path) -> dict[str, object]:
         raise ValueError(f"PyInstaller internal directory is missing: {internal}")
 
     expected_assets = (
-        "Rastrio-1024.png",
         "Rastrio-artwork-1024.png",
         "Rastrio.ico",
     )

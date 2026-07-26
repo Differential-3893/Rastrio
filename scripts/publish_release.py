@@ -268,7 +268,7 @@ def create_source_archive(root: Path, destination: Path, version: str) -> None:
 
 def sync_file(path: Path) -> None:
     """Flush a staged release file before its directory entry is published."""
-    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+    descriptor = os.open(path, os.O_RDWR | getattr(os, "O_CLOEXEC", 0))
     try:
         os.fsync(descriptor)
     finally:
@@ -304,6 +304,8 @@ def sync_release_set(directory: Path, version: str) -> None:
 
 def path_xattrs(path: Path) -> set[str]:
     """Return macOS extended-attribute names without following symlinks."""
+    if sys.platform != "darwin":
+        return set()
     libc = ctypes.CDLL(None, use_errno=True)
     libc.listxattr.argtypes = [
         ctypes.c_char_p,
@@ -333,6 +335,8 @@ def path_xattrs(path: Path) -> set[str]:
 
 def remove_xattr(path: Path, attribute: str) -> None:
     """Remove one macOS extended attribute without following symlinks."""
+    if sys.platform != "darwin":
+        return
     libc = ctypes.CDLL(None, use_errno=True)
     libc.removexattr.argtypes = [
         ctypes.c_char_p,
