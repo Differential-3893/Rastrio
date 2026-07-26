@@ -32,6 +32,8 @@ Poppler, and Microsoft PowerPoint are not required for conversion.
   inventory checks.
 - Deterministic archive creation, executable JSON self-tests, exact dependency
   pins, source-built PyMuPDF wheel SHA-256 provenance, and release checksums.
+- Hash-pinned MuPDF and PyMuPDF compatibility patches for consistent Visual
+  Studio upgraded-tree linking and wheel assembly.
 
 Rastrio continues to preserve the first PDF page's aspect ratio in the
 PowerPoint deck and centers differently shaped pages without distortion.

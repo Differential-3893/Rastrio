@@ -1,0 +1,8 @@
+--- a/scripts/wrap/__main__.py
++++ b/scripts/wrap/__main__.py
+@@ -1908,2 +1908,3 @@
+-                    libdir = f'{build_dirs.dir_mupdf}/platform/win32/'
+-                    mupdfcpp_lib = f'{build_dirs.dir_mupdf}/platform/win32/'
++                    win32_infix = _windows_vs_upgrade( vs_upgrade, build_dirs, devenv)
++                    libdir = f'{build_dirs.dir_mupdf}/platform/{win32_infix}/'
++                    mupdfcpp_lib = f'{build_dirs.dir_mupdf}/platform/{win32_infix}/'

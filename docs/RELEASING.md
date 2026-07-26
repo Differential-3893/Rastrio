@@ -120,16 +120,18 @@ Before any upload:
 
 1. Verify the native x64 Python 3.14 environment, locked dependencies, and the
    locally source-built PyMuPDF 1.28.0 / MuPDF 1.28.0 runtime provenance.
-2. Run unit tests, offscreen GUI checks, and the packaged self-test.
-3. Extract the generated ZIP into a fresh directory and verify that copy.
-4. Confirm the PE manifest is `asInvoker`, DPI-aware, long-path-aware, and
+2. Verify both distributed Windows compatibility patch hashes and the logged
+   upstream pre/post target-file hashes.
+3. Run unit tests, offscreen GUI checks, and the packaged self-test.
+4. Extract the generated ZIP into a fresh directory and verify that copy.
+5. Confirm the PE manifest is `asInvoker`, DPI-aware, long-path-aware, and
    declares Windows 10/11 compatibility.
-5. Inventory every `.exe`, `.dll`, `.pyd`, Python runtime, PyMuPDF/MuPDF
+6. Inventory every `.exe`, `.dll`, `.pyd`, Python runtime, PyMuPDF/MuPDF
    binary, PySide6/Shiboken6/Qt DLL and plug-in, Pillow codec, and copied
    Microsoft runtime.
-6. Reconcile the inventory with `THIRD_PARTY_NOTICES.md`,
+7. Reconcile the inventory with `THIRD_PARTY_NOTICES.md`,
    `legal/THIRD_PARTY_SOURCE.md`, and the bundled license texts.
-7. Download the CI artifact and recheck its SHA-256 independently.
+8. Download the CI artifact and recheck its SHA-256 independently.
 
 An unexpected binary, a missing legal resource, an unaccounted native
 dependency, an architecture mismatch, or a failing checksum blocks release
@@ -151,7 +153,7 @@ but they do not by themselves supply every upstream corresponding-source item
 described in `SOURCE_OFFER.md`. Before making the binary release public:
 
 - preserve and make available the exact PyMuPDF 1.28.0 and MuPDF 1.28.0
-  corresponding source used under AGPLv3;
+  corresponding source and the two applied Windows patches used under AGPLv3;
 - confirm the Windows PyMuPDF wheel was built from those verified archives and
   that its SHA-256 appears in the final wheelhouse inventory;
 - preserve and make available the exact Qt/PySide6/Shiboken6 6.11.1 source used
@@ -302,8 +304,8 @@ The release description must clearly state:
 - `THIRD_PARTY_SOURCE_SHA256SUMS.txt` covers the exact third-party source
   bundle; and
 - the third-party source attachment contains the pinned PyMuPDF 1.28.0,
-  MuPDF 1.28.0, and Qt/PySide6/Shiboken6 6.11.1 source set plus LGPL relinking
-  instructions.
+  MuPDF 1.28.0, their two Windows compatibility patches, and the
+  Qt/PySide6/Shiboken6 6.11.1 source set plus LGPL relinking instructions.
 
 Review the draft, filenames, disclosure, and checksum instructions before
 publishing it.

@@ -57,8 +57,11 @@ Python runtimes.
 The exact versions, upstream repositories, and applicable licenses are listed
 in `THIRD_PARTY_NOTICES.md`. The exact AGPL- and LGPL-covered source archives
 for this binary are identified in `legal/THIRD_PARTY_SOURCE.md` and distributed
-in `Rastrio-0.4.0-beta.1-third-party-source.zip`. The information required to
-replace or rebuild the LGPL-covered components is in
+in `Rastrio-0.4.0-beta.1-third-party-source.zip`. That bundle also contains the
+two exact Windows compatibility patches applied to the verified PyMuPDF and
+MuPDF temporary source trees; the project source ZIP contains the deterministic
+patching implementation. The information required to replace or rebuild the
+LGPL-covered components is in
 `legal/LGPL_RELINKING.md`. An upstream hyperlink is useful provenance
 information but is not represented here as a substitute for any
 source-conveyance obligation.
@@ -66,8 +69,8 @@ source-conveyance obligation.
 In particular, a Rastrio 0.4.0-beta.1 binary may be published only after its
 platform build has compiled and verified PyMuPDF 1.28.0 with the MuPDF 1.28.0
 engine under the GNU AGPL 3.0 option, and Qt/PySide6/Shiboken6 6.11.1 under
-LGPL-3.0-only. The official PyMuPDF and MuPDF source archives used by both
-platform build paths are conveyed with the release; the same release set also
+LGPL-3.0-only. The official PyMuPDF and MuPDF source archives and applied
+Windows patch files are conveyed with the release; the same release set also
 supplies the information needed to exercise LGPL modification and relinking
 rights on the applicable platform.
 

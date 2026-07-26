@@ -1,0 +1,6 @@
+--- a/setup.py
++++ b/setup.py
+@@ -888 +888,2 @@
+-    ret = f'{mupdf_local}/platform/win32/{wc.windows_subdir}'
++    infix = 'win32-vs-upgrade' if os.environ.get('PYMUPDF_SETUP_MUPDF_VS_UPGRADE') == '1' else 'win32'
++    ret = f'{mupdf_local}/platform/{infix}/{wc.windows_subdir}'

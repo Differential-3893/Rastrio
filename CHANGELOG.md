@@ -15,6 +15,11 @@ This file records user-visible and distribution-relevant changes to Rastrio.
   `rastrio-macos` packaging to the multi-platform `rastrio-desktop`
   distribution while preserving the existing macOS arm64 release path.
 
+### Fixed
+
+- Corrected MuPDF 1.28.0 and PyMuPDF 1.28.0 Windows Visual Studio upgraded-tree
+  path mismatches with exact, hash-verified corresponding-source patches.
+
 ## 0.3.1 - 2026-07-18
 
 ### Added

@@ -58,6 +58,7 @@ LEGAL_SUPPORT_FILES = (
 )
 SOURCE_REQUIRED_FILES = frozenset(
     {
+        ".gitattributes",
         ".gitignore",
         ".github/workflows/windows-ci.yml",
         "CHANGELOG.md",
@@ -74,6 +75,8 @@ SOURCE_REQUIRED_FILES = frozenset(
         "requirements.txt",
         "run_app.sh",
         "setup_env.sh",
+        "patches/mupdf-1.28.0-windows-vs-upgrade-link-path.patch",
+        "patches/pymupdf-1.28.0-windows-vs-upgrade-lib-path.patch",
         "docs/BUILD.md",
         "docs/INSTALL.md",
         "docs/RELEASE_NOTES_0.4.0-beta.1.md",

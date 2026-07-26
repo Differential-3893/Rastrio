@@ -221,6 +221,12 @@ source archives are verified, the builder disables pip configuration and index
 access and exposes only the local wheelhouse through `PIP_FIND_LINKS`. This
 keeps MuPDF's nested binding-build virtual environment offline while allowing
 it to install the locked `setuptools`, `libclang`, and `swig` wheels. After the
+archives and the two distributed patch files are hash-verified, the Windows
+builder applies two exact-preimage compatibility patches only to the temporary
+extracted trees. They make MuPDF's action-3 linker and PyMuPDF's wheel `.lib`
+collector use the same `platform/win32-vs-upgrade` tree that Visual Studio
+builds. Original cached archives are never modified; an original block, patch
+file, or pre/post target-file SHA-256 mismatch stops the build. After the
 offline install, the locked `packaging` implementation independently
 cross-checks the same wheel names, versions, platforms, and hashes. The tests
 stream concise live diagnostics through a standard-library timeout wrapper,

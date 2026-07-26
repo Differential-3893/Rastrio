@@ -27,6 +27,7 @@ import zipfile
 PYMUPDF_VERSION = "1.28.0"
 MUPDF_VERSION = "1.28.0"
 EXPECTED_RUNTIME = (PYMUPDF_VERSION, MUPDF_VERSION)
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BUILD_REQUIREMENTS = {
     "libclang": "18.1.1",
     "pipcl": "12",
@@ -67,6 +68,18 @@ class SourceArtifact:
     required_members: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ExactSourcePatch:
+    component: str
+    relative_path: PurePosixPath
+    patch_filename: str
+    patch_sha256: str
+    original_sha256: str
+    patched_sha256: str
+    before: bytes
+    after: bytes
+
+
 PYMUPDF_SOURCE = SourceArtifact(
     component=f"PyMuPDF {PYMUPDF_VERSION}",
     filename=f"pymupdf-{PYMUPDF_VERSION}.tar.gz",
@@ -91,12 +104,60 @@ MUPDF_SOURCE = SourceArtifact(
         "COPYING",
         "include/mupdf/fitz/version.h",
         "scripts/mupdfwrap.py",
+        "scripts/wrap/__main__.py",
     ),
 )
 SOURCE_ARTIFACTS = (PYMUPDF_SOURCE, MUPDF_SOURCE)
 MUPDF_BUILD_REFERENCE = f"../../mupdf/{MUPDF_SOURCE.archive_root}"
 EXPECTED_BUILD_PROVENANCE_LINE = (
     f"mupdf_location = {MUPDF_BUILD_REFERENCE!r}"
+)
+PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH = ExactSourcePatch(
+    component="PyMuPDF 1.28.0",
+    relative_path=PurePosixPath("setup.py"),
+    patch_filename="pymupdf-1.28.0-windows-vs-upgrade-lib-path.patch",
+    patch_sha256="e0a76b8f2a3c3fe3fed87a5e0158e26cc13ed352bd015407d3086798d536dfa2",
+    original_sha256="99302528d6dd4bb62dc79bf463a3ce9166139a10d88cceb1a7c1f238f639dce5",
+    patched_sha256="9e47694109569c856c5dc77b2abe5aaf3c8c1168c597dbfb7523f64ab16210b2",
+    before=(
+        b"def _windows_lib_directory(mupdf_local, build_type):\n"
+        b"    wc = pipcl.wdev.WindowsCpu()\n"
+        b"    ret = f'{mupdf_local}/platform/win32/{wc.windows_subdir}'\n"
+    ),
+    after=(
+        b"def _windows_lib_directory(mupdf_local, build_type):\n"
+        b"    wc = pipcl.wdev.WindowsCpu()\n"
+        b"    infix = 'win32-vs-upgrade' if "
+        b"os.environ.get('PYMUPDF_SETUP_MUPDF_VS_UPGRADE') == '1' "
+        b"else 'win32'\n"
+        b"    ret = f'{mupdf_local}/platform/{infix}/{wc.windows_subdir}'\n"
+    ),
+)
+MUPDF_WINDOWS_LINK_DIRECTORY_PATCH = ExactSourcePatch(
+    component="MuPDF 1.28.0",
+    relative_path=PurePosixPath("scripts/wrap/__main__.py"),
+    patch_filename="mupdf-1.28.0-windows-vs-upgrade-link-path.patch",
+    patch_sha256="e3fc34f2dd3189e4b97e5775006e012ac277711153830a6e607033a32f0a007c",
+    original_sha256="e7c088b4a3a39619740b2bef6aba58de1f3f73b3df53fd33817b4d65ff008858",
+    patched_sha256="7c89305469a5bee4c0526a41f8a19aa941832bde1212a47d8fb8f0aa7ea2bb20",
+    before=(
+        b"                    libdir = "
+        b"f'{build_dirs.dir_mupdf}/platform/win32/'\n"
+        b"                    mupdfcpp_lib = "
+        b"f'{build_dirs.dir_mupdf}/platform/win32/'\n"
+    ),
+    after=(
+        b"                    win32_infix = _windows_vs_upgrade( "
+        b"vs_upgrade, build_dirs, devenv)\n"
+        b"                    libdir = "
+        b"f'{build_dirs.dir_mupdf}/platform/{win32_infix}/'\n"
+        b"                    mupdfcpp_lib = "
+        b"f'{build_dirs.dir_mupdf}/platform/{win32_infix}/'\n"
+    ),
+)
+WINDOWS_VS_UPGRADE_PATCHES = (
+    PYMUPDF_WINDOWS_LIB_DIRECTORY_PATCH,
+    MUPDF_WINDOWS_LINK_DIRECTORY_PATCH,
 )
 
 
@@ -276,6 +337,123 @@ def verify_source_versions(pymupdf_root: Path, mupdf_root: Path) -> None:
         raise ValueError(
             f"MuPDF source version is {actual_mupdf}, expected {MUPDF_VERSION}"
         )
+
+
+def _prepare_exact_source_patch(
+    source_root: Path,
+    patch: ExactSourcePatch,
+    *,
+    enforce_file_hashes: bool,
+) -> tuple[Path, bytes]:
+    relative = patch.relative_path
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(
+            f"{patch.component} compatibility patch path is unsafe: {relative}"
+        )
+    target = source_root.joinpath(*relative.parts)
+    if target.is_symlink() or not target.is_file():
+        raise ValueError(
+            f"{patch.component} compatibility patch target is not a regular file: "
+            f"{relative}"
+        )
+
+    source = target.read_bytes()
+    original_sha256 = hashlib.sha256(source).hexdigest()
+    if enforce_file_hashes and original_sha256 != patch.original_sha256:
+        raise ValueError(
+            f"{patch.component} compatibility patch target has unexpected "
+            f"SHA-256: {relative}; expected {patch.original_sha256}, "
+            f"found {original_sha256}"
+        )
+    before_count = source.count(patch.before)
+    after_count = source.count(patch.after)
+    if before_count != 1 or after_count != 0:
+        raise ValueError(
+            f"{patch.component} compatibility patch preimage mismatch in "
+            f"{relative}: expected one original block and no patched block, "
+            f"found {before_count} original and {after_count} patched"
+        )
+    updated = source.replace(patch.before, patch.after, 1)
+    if updated.count(patch.before) != 0 or updated.count(patch.after) != 1:
+        raise RuntimeError(
+            f"{patch.component} compatibility patch postcondition failed: "
+            f"{relative}"
+        )
+    patched_sha256 = hashlib.sha256(updated).hexdigest()
+    if enforce_file_hashes and patched_sha256 != patch.patched_sha256:
+        raise RuntimeError(
+            f"{patch.component} compatibility patch produced unexpected "
+            f"SHA-256: {relative}; expected {patch.patched_sha256}, "
+            f"found {patched_sha256}"
+        )
+    return target, updated
+
+
+def _verify_patch_document(
+    patch: ExactSourcePatch,
+    patch_directory: Path,
+) -> None:
+    path = patch_directory / patch.patch_filename
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(
+            f"{patch.component} compatibility patch file is missing: {path}"
+        )
+    digest = sha256_file(path)
+    if digest != patch.patch_sha256:
+        raise ValueError(
+            f"{patch.component} compatibility patch file has unexpected "
+            f"SHA-256: {path.name}; expected {patch.patch_sha256}, found {digest}"
+        )
+
+
+def apply_windows_vs_upgrade_compatibility_patches(
+    pymupdf_root: Path,
+    mupdf_root: Path,
+    *,
+    enforce_file_hashes: bool = True,
+    patch_directory: Path | None = None,
+) -> None:
+    """Patch two verified 1.28.0 Windows paths, failing on source drift."""
+    patches_root = (
+        patch_directory.expanduser().absolute()
+        if patch_directory is not None
+        else PROJECT_ROOT / "patches"
+    )
+    if patches_root.is_symlink() or not patches_root.is_dir():
+        raise ValueError(
+            f"compatibility patch directory is not a regular directory: "
+            f"{patches_root}"
+        )
+    roots = {
+        "PyMuPDF 1.28.0": pymupdf_root,
+        "MuPDF 1.28.0": mupdf_root,
+    }
+    for patch in WINDOWS_VS_UPGRADE_PATCHES:
+        _verify_patch_document(patch, patches_root)
+    prepared = [
+        _prepare_exact_source_patch(
+            roots[patch.component],
+            patch,
+            enforce_file_hashes=enforce_file_hashes,
+        )
+        for patch in WINDOWS_VS_UPGRADE_PATCHES
+    ]
+    for target, updated in prepared:
+        target.write_bytes(updated)
+    print(
+        "Applied verified Windows VS-upgrade compatibility patches: "
+        + ", ".join(
+            f"{patch.component}/{patch.relative_path}"
+            for patch in WINDOWS_VS_UPGRADE_PATCHES
+        )
+    )
+    if enforce_file_hashes:
+        for patch in WINDOWS_VS_UPGRADE_PATCHES:
+            print(
+                f"  {patch.patch_filename} {patch.patch_sha256}; "
+                f"{patch.relative_path} "
+                f"{patch.original_sha256} -> {patch.patched_sha256}"
+            )
 
 
 def verify_supported_host() -> str:
@@ -461,6 +639,7 @@ def extracted_verified_sources(
     *,
     pymupdf_artifact: SourceArtifact = PYMUPDF_SOURCE,
     mupdf_artifact: SourceArtifact = MUPDF_SOURCE,
+    windows_vs_upgrade: bool = False,
 ) -> Iterator[tuple[Path, str]]:
     with tempfile.TemporaryDirectory(prefix="Rastrio-PyMuPDF-build-") as temporary:
         work = Path(temporary)
@@ -478,6 +657,15 @@ def extracted_verified_sources(
             raise RuntimeError(
                 "unexpected relative MuPDF build location: "
                 f"{mupdf_reference!r}"
+            )
+        if windows_vs_upgrade:
+            apply_windows_vs_upgrade_compatibility_patches(
+                pymupdf_root,
+                mupdf_root,
+                enforce_file_hashes=(
+                    pymupdf_artifact == PYMUPDF_SOURCE
+                    and mupdf_artifact == MUPDF_SOURCE
+                ),
             )
         yield pymupdf_root, mupdf_reference
 
@@ -498,6 +686,7 @@ def install_from_verified_sources(
         mupdf_archive,
         pymupdf_artifact=pymupdf_artifact,
         mupdf_artifact=mupdf_artifact,
+        windows_vs_upgrade=sys.platform == "win32",
     ) as (pymupdf_root, mupdf_reference):
         environment = source_build_environment(
             mupdf_reference,
@@ -695,6 +884,7 @@ def build_wheel_from_verified_sources(
         mupdf_archive,
         pymupdf_artifact=pymupdf_artifact,
         mupdf_artifact=mupdf_artifact,
+        windows_vs_upgrade=host == "windows-x64",
     ) as (pymupdf_root, mupdf_reference):
         environment = source_build_environment(
             mupdf_reference,

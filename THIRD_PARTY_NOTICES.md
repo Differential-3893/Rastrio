@@ -93,9 +93,12 @@ The verified macOS arm64 package and Windows x64 beta both build PyMuPDF from
 the conveyed PyMuPDF and MuPDF source archives. The Windows build creates its
 own x64 wheel from those verified sources, records that wheel's SHA-256 in the
 final wheelhouse inventory, and verifies the PyMuPDF version, MuPDF version,
-and stable source-build provenance before packaging. Neither platform release
-path substitutes an unrelated prebuilt PyMuPDF binary. A source, runtime, or
-inventory mismatch blocks publication.
+and stable source-build provenance before packaging. Two conveyed,
+hash-verified compatibility patches make the MuPDF linker and PyMuPDF wheel
+assembler use Visual Studio's upgraded build tree; they are applied only to a
+temporary extraction after exact upstream-file verification. Neither platform
+release path substitutes an unrelated prebuilt PyMuPDF binary. A source,
+patch, runtime, or inventory mismatch blocks publication.
 
 Artifex, MuPDF, and their logos and marks belong to their respective owners.
 No commercial Artifex license is asserted by this distribution.

@@ -52,6 +52,14 @@ class SourceArtifact:
     required_members: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class CompatibilityPatch:
+    component: str
+    filename: str
+    target: str
+    sha256: str
+
+
 ARTIFACTS = (
     SourceArtifact(
         component="PyMuPDF",
@@ -66,7 +74,7 @@ ARTIFACTS = (
         size=87_637_751,
         sha256="e53f3567403a92da15caa9e7ae0164327fff48817e9f40175367fb9de524258d",
         archive_root="pymupdf-1.28.0",
-        required_members=("COPYING", "pyproject.toml"),
+        required_members=("COPYING", "pyproject.toml", "setup.py"),
     ),
     SourceArtifact(
         component="MuPDF",
@@ -77,7 +85,12 @@ ARTIFACTS = (
         size=68_923_736,
         sha256="21c7f064903154f1c3a7458bee81f130fc36f9b5147ea13328f9980e02d2dea2",
         archive_root="mupdf-1.28.0-source",
-        required_members=("COPYING", "Makefile", "source/fitz/document.c"),
+        required_members=(
+            "COPYING",
+            "Makefile",
+            "scripts/wrap/__main__.py",
+            "source/fitz/document.c",
+        ),
     ),
     SourceArtifact(
         component="PySide6 and Shiboken6",
@@ -167,6 +180,20 @@ ARTIFACTS = (
         required_members=("CMakeLists.txt", "licenseRule.json", "translations/README"),
     ),
 )
+COMPATIBILITY_PATCHES = (
+    CompatibilityPatch(
+        component="PyMuPDF 1.28.0",
+        filename="pymupdf-1.28.0-windows-vs-upgrade-lib-path.patch",
+        target="pymupdf-1.28.0/setup.py",
+        sha256="e0a76b8f2a3c3fe3fed87a5e0158e26cc13ed352bd015407d3086798d536dfa2",
+    ),
+    CompatibilityPatch(
+        component="MuPDF 1.28.0",
+        filename="mupdf-1.28.0-windows-vs-upgrade-link-path.patch",
+        target="mupdf-1.28.0-source/scripts/wrap/__main__.py",
+        sha256="e3fc34f2dd3189e4b97e5775006e012ac277711153830a6e607033a32f0a007c",
+    ),
+)
 
 
 UrlOpen = Callable[..., BinaryIO]
@@ -204,6 +231,81 @@ def validate_artifacts(artifacts: tuple[SourceArtifact, ...]) -> None:
                 raise ValueError(
                     f"invalid required archive member for {artifact.filename}: {member}"
                 )
+
+
+def validate_compatibility_patches(
+    patches: tuple[CompatibilityPatch, ...],
+) -> None:
+    filenames: set[str] = set()
+    targets: set[str] = set()
+    for patch in patches:
+        if Path(patch.filename).name != patch.filename:
+            raise ValueError(
+                f"compatibility patch filename is not a basename: {patch.filename}"
+            )
+        if patch.filename in filenames:
+            raise ValueError(f"duplicate compatibility patch: {patch.filename}")
+        filenames.add(patch.filename)
+        target = PurePosixPath(patch.target)
+        if (
+            target.is_absolute()
+            or ".." in target.parts
+            or target.as_posix() != patch.target
+        ):
+            raise ValueError(
+                f"invalid compatibility patch target: {patch.target}"
+            )
+        if patch.target in targets:
+            raise ValueError(
+                f"duplicate compatibility patch target: {patch.target}"
+            )
+        targets.add(patch.target)
+        if not re.fullmatch(r"[0-9a-f]{64}", patch.sha256):
+            raise ValueError(
+                f"invalid compatibility patch SHA-256: {patch.filename}"
+            )
+
+
+def load_compatibility_patches(
+    patch_root: Path,
+    patches: tuple[CompatibilityPatch, ...] = COMPATIBILITY_PATCHES,
+) -> dict[str, bytes]:
+    validate_compatibility_patches(patches)
+    documents: dict[str, bytes] = {}
+    for patch in patches:
+        path = patch_root / patch.filename
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"required compatibility patch is missing: {path}")
+        payload = path.read_bytes()
+        digest = hashlib.sha256(payload).hexdigest()
+        if digest != patch.sha256:
+            raise ValueError(
+                f"compatibility patch has wrong SHA-256: {patch.filename}; "
+                f"expected {patch.sha256}, found {digest}"
+            )
+        documents[patch.filename] = payload
+    validate_patch_documents(documents, patches)
+    return documents
+
+
+def validate_patch_documents(
+    documents: dict[str, bytes],
+    patches: tuple[CompatibilityPatch, ...],
+) -> None:
+    expected = {patch.filename for patch in patches}
+    actual = set(documents)
+    if actual != expected:
+        raise ValueError(
+            "compatibility patch document set differs; "
+            f"missing={sorted(expected - actual)}, extras={sorted(actual - expected)}"
+        )
+    for patch in patches:
+        digest = hashlib.sha256(documents[patch.filename]).hexdigest()
+        if digest != patch.sha256:
+            raise ValueError(
+                f"compatibility patch has wrong SHA-256: {patch.filename}; "
+                f"expected {patch.sha256}, found {digest}"
+            )
 
 
 def safe_tar_member_name(name: str, filename: str) -> str:
@@ -355,14 +457,25 @@ def download_artifact(
             temporary.unlink()
 
 
-def checksum_document(artifacts: tuple[SourceArtifact, ...]) -> bytes:
-    return "".join(
+def checksum_document(
+    artifacts: tuple[SourceArtifact, ...],
+    patches: tuple[CompatibilityPatch, ...] = COMPATIBILITY_PATCHES,
+) -> bytes:
+    source_lines = "".join(
         f"{artifact.sha256}  archives/{artifact.filename}\n"
         for artifact in artifacts
-    ).encode("utf-8")
+    )
+    patch_lines = "".join(
+        f"{patch.sha256}  patches/{patch.filename}\n"
+        for patch in patches
+    )
+    return (source_lines + patch_lines).encode("utf-8")
 
 
-def manifest_document(artifacts: tuple[SourceArtifact, ...]) -> bytes:
+def manifest_document(
+    artifacts: tuple[SourceArtifact, ...],
+    patches: tuple[CompatibilityPatch, ...] = COMPATIBILITY_PATCHES,
+) -> bytes:
     document = {
         "artifacts": [
             {
@@ -377,7 +490,16 @@ def manifest_document(artifacts: tuple[SourceArtifact, ...]) -> bytes:
             for artifact in artifacts
         ],
         "bundle": BUNDLE_NAME,
-        "format_version": 1,
+        "format_version": 2,
+        "patches": [
+            {
+                "component": patch.component,
+                "filename": patch.filename,
+                "sha256": patch.sha256,
+                "target": patch.target,
+            }
+            for patch in patches
+        ],
         "release": f"{APP_NAME} {RELEASE_VERSION}",
     }
     return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -434,7 +556,10 @@ def create_bundle(
     downloaded: dict[str, Path],
     legal_documents: dict[str, bytes],
     artifacts: tuple[SourceArtifact, ...],
+    patch_documents: dict[str, bytes],
+    patches: tuple[CompatibilityPatch, ...],
 ) -> None:
+    validate_patch_documents(patch_documents, patches)
     destination = destination.expanduser().absolute()
     if destination.is_symlink():
         raise ValueError(f"refusing to replace a symlink: {destination}")
@@ -446,11 +571,21 @@ def create_bundle(
     temporary = Path(temporary_name)
     try:
         text_entries = {
-            f"{BUNDLE_ROOT}/{INNER_CHECKSUM_NAME}": checksum_document(artifacts),
-            f"{BUNDLE_ROOT}/{MANIFEST_NAME}": manifest_document(artifacts),
+            f"{BUNDLE_ROOT}/{INNER_CHECKSUM_NAME}": checksum_document(
+                artifacts,
+                patches,
+            ),
+            f"{BUNDLE_ROOT}/{MANIFEST_NAME}": manifest_document(
+                artifacts,
+                patches,
+            ),
             **{
                 f"{BUNDLE_ROOT}/legal/{filename}": payload
                 for filename, payload in legal_documents.items()
+            },
+            **{
+                f"{BUNDLE_ROOT}/patches/{filename}": payload
+                for filename, payload in patch_documents.items()
             },
         }
         with zipfile.ZipFile(
@@ -464,6 +599,7 @@ def create_bundle(
                 f"{BUNDLE_ROOT}/",
                 f"{BUNDLE_ROOT}/archives/",
                 f"{BUNDLE_ROOT}/legal/",
+                f"{BUNDLE_ROOT}/patches/",
             ):
                 archive.writestr(
                     _zip_info(directory, 0o755, directory=True),
@@ -508,17 +644,27 @@ def verify_bundle(
     path: Path,
     legal_documents: dict[str, bytes],
     artifacts: tuple[SourceArtifact, ...],
+    patch_documents: dict[str, bytes] | None = None,
+    patches: tuple[CompatibilityPatch, ...] = COMPATIBILITY_PATCHES,
 ) -> None:
+    if patch_documents is None:
+        patch_documents = load_compatibility_patches(
+            PROJECT_ROOT / "patches",
+            patches,
+        )
+    validate_patch_documents(patch_documents, patches)
     expected_files = {
         f"{BUNDLE_ROOT}/{INNER_CHECKSUM_NAME}",
         f"{BUNDLE_ROOT}/{MANIFEST_NAME}",
         *(f"{BUNDLE_ROOT}/legal/{name}" for name in legal_documents),
         *(f"{BUNDLE_ROOT}/archives/{item.filename}" for item in artifacts),
+        *(f"{BUNDLE_ROOT}/patches/{item.filename}" for item in patches),
     }
     expected_directories = {
         f"{BUNDLE_ROOT}/",
         f"{BUNDLE_ROOT}/archives/",
         f"{BUNDLE_ROOT}/legal/",
+        f"{BUNDLE_ROOT}/patches/",
     }
     try:
         with zipfile.ZipFile(path) as archive:
@@ -541,19 +687,33 @@ def verify_bundle(
                 size, digest = _zip_member_digest(archive, name)
                 if size != artifact.size or digest != artifact.sha256:
                     raise ValueError(f"bundled source archive differs: {artifact.filename}")
+            for patch in patches:
+                name = f"{BUNDLE_ROOT}/patches/{patch.filename}"
+                _size, digest = _zip_member_digest(archive, name)
+                if digest != patch.sha256:
+                    raise ValueError(
+                        f"bundled compatibility patch differs: {patch.filename}"
+                    )
             if archive.read(
                 f"{BUNDLE_ROOT}/{INNER_CHECKSUM_NAME}"
             ) != checksum_document(
-                artifacts
+                artifacts,
+                patches,
             ):
                 raise ValueError("bundled third-party checksum manifest differs")
             if archive.read(f"{BUNDLE_ROOT}/{MANIFEST_NAME}") != manifest_document(
-                artifacts
+                artifacts,
+                patches,
             ):
                 raise ValueError("bundled third-party source manifest differs")
             for filename, payload in legal_documents.items():
                 if archive.read(f"{BUNDLE_ROOT}/legal/{filename}") != payload:
                     raise ValueError(f"bundled legal document differs: {filename}")
+            for filename, payload in patch_documents.items():
+                if archive.read(f"{BUNDLE_ROOT}/patches/{filename}") != payload:
+                    raise ValueError(
+                        f"bundled compatibility patch differs: {filename}"
+                    )
     except (OSError, zipfile.BadZipFile) as exc:
         raise ValueError(f"invalid third-party source ZIP: {path}") from exc
 
@@ -576,13 +736,16 @@ def prepare_bundle(
     *,
     cache_directory: Path | None = None,
     legal_root: Path | None = None,
+    patch_root: Path | None = None,
     artifacts: tuple[SourceArtifact, ...] = ARTIFACTS,
+    patches: tuple[CompatibilityPatch, ...] = COMPATIBILITY_PATCHES,
     offline: bool = False,
     timeout: float = 60.0,
     opener: UrlOpen = urlopen,
 ) -> Path:
     """Download, validate, and bundle exact source archives without publishing."""
     validate_artifacts(artifacts)
+    validate_compatibility_patches(patches)
     output_directory = output_directory.expanduser().absolute()
     if output_directory.exists() and (
         output_directory.is_symlink() or not output_directory.is_dir()
@@ -603,6 +766,12 @@ def prepare_bundle(
         if legal_root is not None
         else PROJECT_ROOT / "legal"
     )
+    patch_documents = load_compatibility_patches(
+        patch_root.expanduser().absolute()
+        if patch_root is not None
+        else PROJECT_ROOT / "patches",
+        patches,
+    )
     downloaded: dict[str, Path] = {}
     for artifact in artifacts:
         path = download_artifact(
@@ -615,8 +784,21 @@ def prepare_bundle(
         downloaded[artifact.filename] = path
 
     destination = output_directory / BUNDLE_NAME
-    create_bundle(destination, downloaded, documents, artifacts)
-    verify_bundle(destination, documents, artifacts)
+    create_bundle(
+        destination,
+        downloaded,
+        documents,
+        artifacts,
+        patch_documents,
+        patches,
+    )
+    verify_bundle(
+        destination,
+        documents,
+        artifacts,
+        patch_documents,
+        patches,
+    )
     outer_checksum = output_directory / OUTER_CHECKSUM_NAME
     write_outer_checksum(destination, outer_checksum)
     verify_outer_checksum(destination, outer_checksum)

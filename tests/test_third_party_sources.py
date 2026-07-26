@@ -111,6 +111,54 @@ def test_official_source_metadata_is_exact_and_https() -> None:
     licenses = {artifact.component: artifact.license for artifact in third_party.ARTIFACTS}
     assert licenses["PyMuPDF"] == "AGPL-3.0-only"
     assert licenses["MuPDF"] == "AGPL-3.0-or-later"
+    required = {
+        artifact.component: set(artifact.required_members)
+        for artifact in third_party.ARTIFACTS
+    }
+    assert "setup.py" in required["PyMuPDF"]
+    assert "scripts/wrap/__main__.py" in required["MuPDF"]
+
+
+def test_compatibility_patch_metadata_and_bytes_are_exact() -> None:
+    assert {
+        (
+            patch.component,
+            patch.filename,
+            patch.target,
+            patch.sha256,
+        )
+        for patch in third_party.COMPATIBILITY_PATCHES
+    } == {
+        (
+            "PyMuPDF 1.28.0",
+            "pymupdf-1.28.0-windows-vs-upgrade-lib-path.patch",
+            "pymupdf-1.28.0/setup.py",
+            "e0a76b8f2a3c3fe3fed87a5e0158e26cc13ed352bd015407d3086798d536dfa2",
+        ),
+        (
+            "MuPDF 1.28.0",
+            "mupdf-1.28.0-windows-vs-upgrade-link-path.patch",
+            "mupdf-1.28.0-source/scripts/wrap/__main__.py",
+            "e3fc34f2dd3189e4b97e5775006e012ac277711153830a6e607033a32f0a007c",
+        ),
+    }
+    documents = third_party.load_compatibility_patches(
+        third_party.PROJECT_ROOT / "patches"
+    )
+    assert set(documents) == {
+        patch.filename for patch in third_party.COMPATIBILITY_PATCHES
+    }
+
+
+def test_compatibility_patch_loader_rejects_modified_bytes(tmp_path: Path) -> None:
+    for patch in third_party.COMPATIBILITY_PATCHES:
+        source = third_party.PROJECT_ROOT / "patches" / patch.filename
+        (tmp_path / patch.filename).write_bytes(source.read_bytes())
+    first = third_party.COMPATIBILITY_PATCHES[0]
+    (tmp_path / first.filename).write_bytes(b"modified patch\n")
+
+    with pytest.raises(ValueError, match="wrong SHA-256"):
+        third_party.load_compatibility_patches(tmp_path)
 
 
 def test_bundle_is_deterministic_and_preserves_upstream_archives(
@@ -145,6 +193,13 @@ def test_bundle_is_deterministic_and_preserves_upstream_archives(
     third_party.verify_outer_checksum(first, first_checksum)
     legal_documents = third_party.load_legal_documents(legal_root)
     third_party.verify_bundle(first, legal_documents, artifacts)
+    with pytest.raises(ValueError, match="patch document set differs"):
+        third_party.verify_bundle(
+            first,
+            legal_documents,
+            artifacts,
+            patch_documents={},
+        )
 
     with zipfile.ZipFile(first) as archive:
         manifest = json.loads(
@@ -155,12 +210,23 @@ def test_bundle_is_deterministic_and_preserves_upstream_archives(
         assert manifest["release"] == (
             f"Rastrio {third_party.RELEASE_VERSION}"
         )
-        assert manifest["format_version"] == 1
+        assert manifest["format_version"] == 2
         assert len(manifest["artifacts"]) == 7
+        assert {
+            item["filename"] for item in manifest["patches"]
+        } == {
+            patch.filename for patch in third_party.COMPATIBILITY_PATCHES
+        }
         for artifact in artifacts:
             name = f"{third_party.BUNDLE_ROOT}/archives/{artifact.filename}"
             assert archive.read(name) == payloads[artifact.filename]
             assert archive.getinfo(name).compress_type == zipfile.ZIP_STORED
+        for patch in third_party.COMPATIBILITY_PATCHES:
+            name = f"{third_party.BUNDLE_ROOT}/patches/{patch.filename}"
+            expected = (
+                third_party.PROJECT_ROOT / "patches" / patch.filename
+            ).read_bytes()
+            assert archive.read(name) == expected
         assert all(info.date_time == third_party.SOURCE_TIMESTAMP for info in archive.infolist())
 
 
