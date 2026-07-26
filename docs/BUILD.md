@@ -217,6 +217,10 @@ configuration. The workflow creates the bootstrap wheel inventory with a
 dependency-free parser before executing build prerequisites, verifies both
 source archives before compilation, then creates and rechecks the complete
 wheelhouse inventory after adding the locally built PyMuPDF wheel. After the
+source archives are verified, the builder disables pip configuration and index
+access and exposes only the local wheelhouse through `PIP_FIND_LINKS`. This
+keeps MuPDF's nested binding-build virtual environment offline while allowing
+it to install the locked `setuptools`, `libclang`, and `swig` wheels. After the
 offline install, the locked `packaging` implementation independently
 cross-checks the same wheel names, versions, platforms, and hashes. The tests
 stream concise live diagnostics through a standard-library timeout wrapper,

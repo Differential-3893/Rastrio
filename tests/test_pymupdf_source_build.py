@@ -121,7 +121,14 @@ def test_source_versions_are_read_from_both_upstream_trees(tmp_path: Path) -> No
         source_build.verify_source_versions(pymupdf_root, mupdf_root)
 
 
-def test_install_command_uses_only_extracted_local_sources(tmp_path: Path) -> None:
+def test_install_command_uses_only_extracted_local_sources(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "PIP_FIND_LINKS",
+        "https://example.invalid/must-not-reach-the-source-install",
+    )
     pymupdf_members = {
         "COPYING": b"fixture",
         "pyproject.toml": b"[build-system]\n",
@@ -176,7 +183,9 @@ def test_install_command_uses_only_extracted_local_sources(tmp_path: Path) -> No
     assert "--no-cache-dir" in command
     assert "--no-deps" in command
     assert not any(argument.endswith(".whl") for argument in command)
+    assert environment["PIP_CONFIG_FILE"] == os.devnull
     assert environment["PIP_NO_INDEX"] == "1"
+    assert "PIP_FIND_LINKS" not in environment
     if source_build.sys.platform == "darwin":
         assert environment["ARCHFLAGS"] == "-arch arm64"
     else:
@@ -201,15 +210,28 @@ def test_windows_source_build_environment_uses_devenv_without_archflags(
     monkeypatch.setattr(source_build.sys, "platform", "win32")
     swig = tmp_path / "Scripts" / "swig.exe"
     devenv = tmp_path / "Visual Studio" / "devenv.com"
+    wheelhouse = tmp_path / "wheelhouse"
+    monkeypatch.setattr(
+        source_build,
+        "scripts_directory",
+        lambda: tmp_path / "Scripts",
+    )
     environment = source_build.source_build_environment(
         source_build.MUPDF_BUILD_REFERENCE,
         swig,
-        base={"PATH": "inherited", "ARCHFLAGS": "wrong"},
+        base={
+            "PATH": "inherited",
+            "ARCHFLAGS": "wrong",
+            "PIP_FIND_LINKS": "https://example.invalid/untrusted",
+        },
         devenv=devenv,
+        find_links=wheelhouse,
     )
 
     assert "ARCHFLAGS" not in environment
+    assert environment["PIP_CONFIG_FILE"] == os.devnull
     assert environment["PIP_NO_INDEX"] == "1"
+    assert environment["PIP_FIND_LINKS"] == wheelhouse.absolute().as_uri()
     assert environment["PYMUPDF_SETUP_DEVENV"] == str(devenv.resolve())
     assert environment["PYMUPDF_SETUP_MUPDF_BUILD"] == (
         "../../mupdf/mupdf-1.28.0-source"
@@ -258,7 +280,12 @@ def test_windows_devenv_is_located_with_vswhere(
 
 def test_verified_windows_wheel_build_uses_only_local_sources(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv(
+        "PIP_FIND_LINKS",
+        "https://example.invalid/must-not-reach-the-nested-build",
+    )
     pymupdf_members = {
         "COPYING": b"fixture",
         "pyproject.toml": b"[build-system]\n",
@@ -326,7 +353,9 @@ def test_verified_windows_wheel_build_uses_only_local_sources(
     assert "--no-build-isolation" in command
     assert "--no-cache-dir" in command
     assert "--no-deps" in command
+    assert environment["PIP_CONFIG_FILE"] == os.devnull
     assert environment["PIP_NO_INDEX"] == "1"
+    assert environment["PIP_FIND_LINKS"] == wheelhouse.absolute().as_uri()
     assert environment["SOURCE_DATE_EPOCH"] == "315532800"
     assert environment["PYTHONHASHSEED"] == "0"
     assert source_build.verify_built_wheel(

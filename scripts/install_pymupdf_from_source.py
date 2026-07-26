@@ -419,10 +419,12 @@ def source_build_environment(
     *,
     base: Mapping[str, str] | None = None,
     devenv: Path | None = None,
+    find_links: Path | None = None,
 ) -> dict[str, str]:
     environment = dict(os.environ if base is None else base)
     environment.pop("PYMUPDF_SETUP_URL_WHEEL", None)
     environment.pop("PYMUPDF_SETUP_MUPDF_TGZ", None)
+    environment.pop("PIP_FIND_LINKS", None)
     if sys.platform != "darwin":
         environment.pop("ARCHFLAGS", None)
     venv_bin = str(scripts_directory())
@@ -430,6 +432,7 @@ def source_build_environment(
     environment.update(
         {
             "PATH": f"{venv_bin}{os.pathsep}{inherited_path}",
+            "PIP_CONFIG_FILE": os.devnull,
             "PIP_NO_INDEX": "1",
             "PYMUPDF_SETUP_MUPDF_BUILD": mupdf_reference,
             "PYMUPDF_SETUP_MUPDF_BUILD_TYPE": "release",
@@ -444,6 +447,10 @@ def source_build_environment(
         environment["PYMUPDF_SETUP_MUPDF_VS_UPGRADE"] = "1"
     if devenv is not None:
         environment["PYMUPDF_SETUP_DEVENV"] = str(devenv.resolve())
+    if find_links is not None:
+        environment["PIP_FIND_LINKS"] = (
+            find_links.expanduser().absolute().as_uri()
+        )
     return environment
 
 
@@ -693,6 +700,7 @@ def build_wheel_from_verified_sources(
             mupdf_reference,
             swig,
             devenv=devenv,
+            find_links=wheel_directory,
         )
         environment.setdefault("PYTHONHASHSEED", "0")
         environment.setdefault("SOURCE_DATE_EPOCH", "315532800")
