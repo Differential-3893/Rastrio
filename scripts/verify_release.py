@@ -35,6 +35,7 @@ if __package__:
         source_root_name,
         verify_release_set,
     )
+    from .versioning import mac_bundle_versions
 else:
     from make_icns import icon_images, validate_icns
     from publish_release import (
@@ -51,6 +52,7 @@ else:
         source_root_name,
         verify_release_set,
     )
+    from versioning import mac_bundle_versions
 
 
 ICON_SLOTS = {
@@ -112,12 +114,14 @@ def package_source_version(root: Path) -> str:
 
 
 def verify_dependency_lock(root: Path) -> str:
+    from packaging.version import Version
+
     run_checked([sys.executable, "-m", "pip", "check"])
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     project_version = str(project["project"]["version"])
     if package_source_version(root) != project_version:
         raise ValueError("package and pyproject versions do not match")
-    if version("rastrio-macos") != project_version:
+    if Version(version("rastrio-desktop")) != Version(project_version):
         raise ValueError("installed and source project versions do not match")
 
     locked: dict[str, str] = {}
@@ -157,12 +161,13 @@ def verify_dependency_lock(root: Path) -> str:
 def verify_plist(app: Path, expected_version: str) -> None:
     with (app / "Contents" / "Info.plist").open("rb") as stream:
         plist = plistlib.load(stream)
+    short_version, build_version = mac_bundle_versions(expected_version)
     expected = {
         "CFBundleIdentifier": "com.sangwonlee.rastrio",
         "CFBundleName": "Rastrio",
         "CFBundleDisplayName": "Rastrio",
-        "CFBundleShortVersionString": expected_version,
-        "CFBundleVersion": expected_version,
+        "CFBundleShortVersionString": short_version,
+        "CFBundleVersion": build_version,
         "LSMinimumSystemVersion": "26.0",
         "CFBundleIconFile": "Rastrio.icns",
         "CFBundleExecutable": "Rastrio",

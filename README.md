@@ -1,4 +1,4 @@
-# Rastrio for macOS
+# Rastrio
 
 Rastrio turns each page of a PDF into a full-slide image in a PowerPoint
 (`.pptx`) file. It accepts ordinary PDF files regardless of which application
@@ -6,27 +6,40 @@ created them.
 
 **License: [GNU AGPL version 3 or later (`AGPL-3.0-or-later`)](LICENSE)**
 
-## Install the app
+## Download and install
 
-Download the binary ZIP and `SHA256SUMS.txt` from the repository's Releases
-page, verify the checksum, extract `Rastrio.app`, and move it to Applications.
-See [Installation](docs/INSTALL.md) for the exact steps.
+Use only the platform archive attached to an official GitHub Release, and
+download `SHA256SUMS.txt` from the same release. Source support for a platform
+does not by itself mean that a verified binary for that platform has been
+published.
 
-The downloadable app requires:
+Published archives use these names:
 
-- macOS 26 or later
-- Apple Silicon (`arm64`)
+- `Rastrio-VERSION-macOS-arm64.zip` — macOS 26 or later on Apple Silicon
+- `Rastrio-VERSION-Windows-x64.zip` — Windows 10 1809 or later, or Windows 11,
+  on an x64 processor
 
-It does **not** require Python, Homebrew, Poppler, or Microsoft PowerPoint to
-perform a conversion. PowerPoint or Keynote is needed only if you want to open
-or edit the resulting `.pptx` file.
+The Windows archive is a portable folder rather than an installer. Extract the
+whole folder before starting `Rastrio.exe`; do not run the executable from
+inside the ZIP. Native Windows ARM64 is not currently a supported release
+target. Windows 11 on ARM may run the x64 build under emulation, but that is not
+an ARM64-native or fully validated configuration.
+
+The packaged app does **not** require Python, Homebrew, Poppler, or Microsoft
+PowerPoint to perform a conversion. PowerPoint, Keynote, or a compatible
+presentation application is needed only to open or edit the resulting
+`.pptx`.
+
+See [Installation](docs/INSTALL.md) for checksum and first-launch instructions.
 
 > [!IMPORTANT]
-> Current release builds are ad-hoc signed and are **not notarized by Apple**.
-> macOS may block the first launch. Follow the documented
-> [Apple “Open Anyway” procedure](docs/INSTALL.md#first-launch-of-the-current-unnotarized-build)
-> only after checking that the download is from the expected release and its
-> checksum matches.
+> macOS builds are ad-hoc signed and are **not notarized by Apple**. Windows
+> beta builds are unsigned and may show a Microsoft Defender SmartScreen
+> “Windows protected your PC” warning. Proceed only after checking the GitHub
+> source and SHA-256 checksum. Never disable Gatekeeper, SmartScreen, Microsoft
+> Defender, Smart App Control, or an organization’s security policy to run
+> Rastrio. A malware or threat detection is not the same as an
+> unrecognized-publisher warning: stop and report an actual detection.
 
 ## Use Rastrio
 
@@ -44,46 +57,58 @@ editable in PowerPoint. Password-protected PDFs are not currently supported.
 
 ## Privacy
 
-PDF conversion is local to your Mac. Rastrio has no account, analytics,
+PDF conversion is local to the computer. Rastrio has no account, analytics,
 telemetry, upload service, or application-level network feature. PDF pages are
 rendered to images in memory; intermediate page images are not written as PNG
 files. While saving, Rastrio creates a temporary `.pptx` in the selected output
-folder and then promotes it to the final visible file.
+folder and then promotes it to the selected final filename.
 
-macOS may independently perform its normal Gatekeeper and security checks.
-Those operating-system checks are separate from Rastrio's PDF processing. See
+The operating system, antivirus software, a cloud-synced folder, or a network
+filesystem may independently scan, synchronize, or retain files. Those actions
+are separate from Rastrio's PDF processing. See
 [the full privacy statement](PRIVACY.md).
 
 ## Build from source
 
-Building is a developer workflow and has different requirements from running
-the downloaded app. A native Apple Silicon Mac, macOS 26+, Homebrew
-`python@3.14`, and the Xcode Command Line Tools are required.
+PyInstaller is not a cross-compiler. Build the macOS archive on macOS and the
+Windows archive on Windows. Both workflows use Python 3.14 and run platform
+checks, tests, packaged self-tests, archive extraction checks, legal-resource
+checks, and checksum verification.
 
-The canonical commands are:
+- macOS: `./setup_env.sh`, `./check_env.sh`, `./run_app.sh`,
+  `./build_app.sh`
+- Windows x64: use the pinned Windows lock and `build_windows.ps1`; the
+  canonical automated environment is the repository's Windows GitHub Actions
+  workflow
 
-```bash
-./setup_env.sh
-./check_env.sh
-./run_app.sh
-./build_app.sh
-```
+See [Building](docs/BUILD.md) for exact requirements. A Windows binary must not
+be published until its final `.exe`, `.dll`, `.pyd`, Qt plugin, and bundled
+runtime inventory has been reviewed against the notices and corresponding
+source set.
 
-See [Building](docs/BUILD.md) for environment and verification details, and
-[Releasing](docs/RELEASING.md) for the versioned binary ZIP, source ZIP,
-checksum manifest, and GitHub publication workflow.
+## Release safety
+
+Windows support is beta until a downloaded release archive has passed both the
+automated Windows pipeline and the
+[Windows beta acceptance checklist](docs/WINDOWS_BETA_TESTING.md) on a normal
+Windows desktop. Headless CI cannot validate SmartScreen, desktop antivirus
+behavior, Explorer integration, display scaling, or PowerPoint interoperability.
+
+See [Releasing](docs/RELEASING.md) for the versioned binary ZIPs, corresponding
+source ZIP, checksum manifests, exact third-party source bundle, and draft or
+prerelease workflow.
 
 ## License and source
 
 Rastrio's own source is licensed under
-[`AGPL-3.0-or-later`](LICENSE). A corresponding source ZIP is published with
-each binary release. Third-party components retain their own licenses; see
-[Third-party notices](THIRD_PARTY_NOTICES.md) and the
-[source offer](SOURCE_OFFER.md). Exact AGPL/LGPL dependency sources are listed
-in [Third-party corresponding source](legal/THIRD_PARTY_SOURCE.md), and
-[LGPL relinking instructions](legal/LGPL_RELINKING.md) explain how to replace
-or rebuild the dynamically linked Qt components.
+[`AGPL-3.0-or-later`](LICENSE). A corresponding source ZIP is published beside
+each binary release at no additional charge. Third-party components retain
+their own licenses; see [Third-party notices](THIRD_PARTY_NOTICES.md) and
+[source availability](SOURCE_OFFER.md).
 
-PyMuPDF is offered under the GNU AGPL or a commercial license. Anyone
-redistributing Rastrio, especially as part of a closed-source product, should
-review the AGPL and all third-party terms before distribution.
+Exact AGPL/LGPL dependency sources are listed in
+[Third-party corresponding source](legal/THIRD_PARTY_SOURCE.md).
+[LGPL relinking instructions](legal/LGPL_RELINKING.md) explain how recipients
+can replace or rebuild the dynamically linked Qt components on macOS and
+Windows. PyMuPDF is offered under the GNU AGPL or a commercial license; this
+open-source distribution uses the AGPL option.

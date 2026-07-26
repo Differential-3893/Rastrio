@@ -29,6 +29,7 @@ from scripts.make_app_icon import (
     validate_icon_master,
 )
 from scripts.make_icns import icon_images, make_icns, validate_icns
+from scripts.versioning import mac_bundle_versions
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,12 +67,24 @@ def test_release_version_is_consistent() -> None:
     project = tomllib.loads(
         (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
-    assert project["project"]["version"] == "0.3.1"
+    assert project["project"]["name"] == "rastrio-desktop"
+    assert project["project"]["version"] == "0.4.0-beta.1"
     assert __version__ == project["project"]["version"]
+    assert "Operating System :: Microsoft :: Windows" in project["project"]["classifiers"]
+    assert "Operating System :: MacOS :: MacOS X" in project["project"]["classifiers"]
+
+    check_source = (ROOT / "check_env.sh").read_text(encoding="utf-8")
+    verify_source = (ROOT / "scripts" / "verify_release.py").read_text(
+        encoding="utf-8"
+    )
+    for source in (check_source, verify_source):
+        assert 'version("rastrio-desktop")' in source
+        assert 'version("rastrio-macos")' not in source
 
     spec_source = (ROOT / "Rastrio.spec").read_text(encoding="utf-8")
-    assert "version=project_version" in spec_source
-    assert '"CFBundleVersion": project_version' in spec_source
+    assert "version=mac_short_version" in spec_source
+    assert '"CFBundleShortVersionString": mac_short_version' in spec_source
+    assert '"CFBundleVersion": mac_build_version' in spec_source
     assert '"CFBundleName": "Rastrio"' in spec_source
     assert '"CFBundleDisplayName": "Rastrio"' in spec_source
     assert 'bundle_identifier="com.sangwonlee.rastrio"' in spec_source
@@ -157,6 +170,70 @@ def test_canonical_checks_cover_runtime_architecture_and_packaged_gui() -> None:
     assert "local ad-hoc (not notarized for external distribution)" in build_source
     assert "timeout=120" in verify_source
     assert "timeout=600" in publish_source
+    assert 'scripts/versioning.py" "$EXPECTED_VERSION"' in build_source
+    assert '"$version" != "$EXPECTED_MAC_SHORT_VERSION"' in build_source
+    assert '"$build_version" != "$EXPECTED_MAC_BUILD_VERSION"' in build_source
+
+
+@pytest.mark.parametrize(
+    ("raw_version", "short_version", "build_version"),
+    (
+        ("0.4.0-beta.1", "0.4.0", "0.4.201"),
+        ("2.5.7-alpha.3", "2.5.7", "2.5.7103"),
+        ("2.5.7-beta.9", "2.5.7", "2.5.7209"),
+        ("2.5.7-rc.4", "2.5.7", "2.5.7304"),
+        ("2.5.7", "2.5.7", "2.5.7900"),
+    ),
+)
+def test_macos_bundle_version_mapping(
+    raw_version: str,
+    short_version: str,
+    build_version: str,
+) -> None:
+    assert mac_bundle_versions(raw_version) == (short_version, build_version)
+
+
+@pytest.mark.parametrize(
+    "raw_version",
+    (
+        "0.4",
+        "0.4.0b1",
+        "0.4.0-preview.1",
+        "0.4.0-beta.0",
+        "0.4.0-beta.100",
+        "00.4.0",
+    ),
+)
+def test_macos_bundle_version_mapping_rejects_unsupported_versions(
+    raw_version: str,
+) -> None:
+    with pytest.raises(ValueError):
+        mac_bundle_versions(raw_version)
+
+
+def test_macos_plist_uses_apple_numeric_versions(tmp_path: Path) -> None:
+    app = tmp_path / "Rastrio.app"
+    info_plist = app / "Contents" / "Info.plist"
+    info_plist.parent.mkdir(parents=True)
+    values = {
+        "CFBundleIdentifier": "com.sangwonlee.rastrio",
+        "CFBundleName": "Rastrio",
+        "CFBundleDisplayName": "Rastrio",
+        "CFBundleShortVersionString": "0.4.0",
+        "CFBundleVersion": "0.4.201",
+        "LSMinimumSystemVersion": "26.0",
+        "CFBundleIconFile": "Rastrio.icns",
+        "CFBundleExecutable": "Rastrio",
+    }
+    with info_plist.open("wb") as stream:
+        plistlib.dump(values, stream)
+
+    release_verifier.verify_plist(app, "0.4.0-beta.1")
+    values["CFBundleVersion"] = "0.4.0-beta.1"
+    with info_plist.open("wb") as stream:
+        plistlib.dump(values, stream)
+    with pytest.raises(ValueError, match="CFBundleVersion"):
+        release_verifier.verify_plist(app, "0.4.0-beta.1")
 
 
 def test_dependency_lock_covers_all_declared_build_and_project_requirements() -> None:
@@ -222,6 +299,10 @@ def test_source_archive_is_deterministic_complete_and_excludes_build_outputs(
         source / "rastrio_app" / ".DS_Store",
         source / "assets" / "Rastrio-1024.png",
         source / "assets" / "Rastrio.icns",
+        source / "assets" / "Rastrio.ico",
+        source / "scratch" / "old.exe",
+        source / "scratch" / "old.dll",
+        source / "scratch" / "old.pyd",
     )
     for path in excluded:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -248,6 +329,53 @@ def test_source_archive_is_deterministic_complete_and_excludes_build_outputs(
         TEST_VERSION,
         tmp_path / "source-verify",
     )
+
+
+def test_windows_beta_distribution_contract_is_in_source_and_documented() -> None:
+    windows_required = {
+        ".github/workflows/windows-ci.yml",
+        "Rastrio-Windows.spec",
+        "assets/Rastrio.exe.manifest",
+        "build_windows.ps1",
+        "docs/WINDOWS_BETA_TESTING.md",
+        "requirements-lock-windows-x64.txt",
+        "scripts/make_ico.py",
+        "scripts/verify_windows_release.py",
+        "tests/test_windows_packaging.py",
+    }
+    assert windows_required <= publish_release.SOURCE_REQUIRED_FILES
+
+    documents = {
+        path: (ROOT / path).read_text(encoding="utf-8")
+        for path in (
+            "README.md",
+            "SOURCE_OFFER.md",
+            "THIRD_PARTY_NOTICES.md",
+            "docs/BUILD.md",
+            "docs/INSTALL.md",
+            "docs/RELEASING.md",
+            "docs/WINDOWS_BETA_TESTING.md",
+            "legal/LGPL_RELINKING.md",
+        )
+    }
+    combined = "\n".join(documents.values())
+    assert "Rastrio-VERSION-Windows-x64.zip" in combined
+    assert "Get-FileHash" in combined
+    assert "Windows protected your PC" in combined
+    assert "qwindows.dll" in combined
+    assert "portable" in combined.lower()
+    assert "Windows ARM64 is not" in combined
+    assert "Do not disable" in combined
+    assert "Defender" in documents["docs/WINDOWS_BETA_TESTING.md"]
+    assert "OneDrive" in documents["docs/WINDOWS_BETA_TESTING.md"]
+    assert "v0.4.0-beta.1" in documents["docs/RELEASING.md"]
+    assert "Rastrio-0.4.0-beta.1-Windows-x64.zip" in combined
+    assert "Rastrio-0.4.0-beta.1-source.zip" in combined
+    assert "Rastrio-0.4.0-beta.1-third-party-source.zip" in combined
+    assert documents["docs/RELEASING.md"].count("0.4.0b1") == 1
+    for path, document in documents.items():
+        if path != "docs/RELEASING.md":
+            assert "0.4.0b1" not in document
 
 
 def test_legal_resources_must_match_the_release_sources(tmp_path: Path) -> None:

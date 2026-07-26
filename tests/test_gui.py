@@ -19,7 +19,10 @@ from rastrio_app.gui import (
     DropArea,
     MainWindow,
     RastrioApplication,
+    legal_resource_path,
     read_legal_document,
+    resource_path,
+    show_in_folder,
 )
 
 
@@ -53,10 +56,210 @@ def test_rastrio_brand_is_consistent(
     assert window.about_action.text() == "About Rastrio"
     assert window.notices_action.text() == "Open Source Notices…"
     assert window.privacy_action.text() == "Privacy…"
+    assert window.reveal_action.text() == "Show in Folder"
     assert window.about_action.menuRole() == window.about_action.MenuRole.AboutRole
     hero_title = window.findChild(QLabel, "heroTitle")
     assert hero_title is not None
     assert hero_title.text() == "Rastrio"
+    window.close()
+    application.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("platform_name", "expected_modifier"),
+    [
+        ("darwin", Qt.KeyboardModifier.MetaModifier),
+        ("win32", Qt.KeyboardModifier.ControlModifier),
+        ("linux", Qt.KeyboardModifier.ControlModifier),
+    ],
+)
+def test_conversion_shortcut_uses_platform_primary_modifier(
+    application: RastrioApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    platform_name: str,
+    expected_modifier: Qt.KeyboardModifier,
+) -> None:
+    monkeypatch.setattr(gui_module.sys, "platform", platform_name)
+    window = MainWindow()
+
+    combination = window.convert_action.shortcut()[0]
+    assert combination.keyboardModifiers() == expected_modifier
+    assert combination.key() == Qt.Key.Key_Return
+
+    window.close()
+    application.processEvents()
+
+
+def test_windows_onedir_resources_are_resolved_from_internal_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    distribution = tmp_path / "Rastrio portable"
+    internal = distribution / "_internal"
+    asset = internal / "assets" / "windows-test.png"
+    legal_document = internal / "legal" / "WINDOWS_TEST.md"
+    asset.parent.mkdir(parents=True)
+    legal_document.parent.mkdir(parents=True)
+    asset.write_bytes(b"asset")
+    legal_document.write_text("legal", encoding="utf-8")
+
+    monkeypatch.delattr(gui_module.sys, "_MEIPASS", raising=False)
+    monkeypatch.setattr(gui_module.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(
+        gui_module.sys,
+        "executable",
+        str(distribution / "Rastrio.exe"),
+    )
+    monkeypatch.setattr(gui_module.sys, "platform", "win32")
+
+    assert resource_path("windows-test.png") == asset
+    assert legal_resource_path("WINDOWS_TEST.md") == legal_document
+
+
+@pytest.mark.parametrize(
+    ("start_result", "expected"),
+    [
+        (True, True),
+        (False, False),
+        ((True, 1234), True),
+        ((False, 0), False),
+    ],
+)
+def test_show_in_folder_normalizes_qprocess_result_and_preserves_windows_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    start_result: object,
+    expected: bool,
+) -> None:
+    result = tmp_path / "한글 folder, with spaces" / "slides, final.pptx"
+    result.parent.mkdir()
+    result.write_bytes(b"pptx")
+    explorer = tmp_path / "Windows" / "explorer.exe"
+    explorer.parent.mkdir()
+    explorer.write_bytes(b"fixture")
+    calls: list[tuple[str, list[str]]] = []
+
+    class FakeProcess:
+        @staticmethod
+        def startDetached(program: str, arguments: list[str]) -> object:
+            calls.append((program, arguments))
+            return start_result
+
+    monkeypatch.setattr(gui_module.sys, "platform", "win32")
+    monkeypatch.setattr(gui_module, "QProcess", FakeProcess)
+    monkeypatch.setattr(gui_module, "_windows_explorer_path", lambda: explorer)
+
+    assert show_in_folder(result) is expected
+    assert calls == [
+        (
+            str(explorer),
+            [f"/select,{gui_module.QDir.toNativeSeparators(str(result.resolve()))}"],
+        )
+    ]
+    assert len(calls[0][1]) == 1
+
+
+def test_show_in_folder_fails_without_a_trusted_windows_explorer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = tmp_path / "slides.pptx"
+    result.write_bytes(b"pptx")
+    calls: list[bool] = []
+
+    class FakeProcess:
+        @staticmethod
+        def startDetached(_program: str, _arguments: list[str]) -> bool:
+            calls.append(True)
+            return True
+
+    monkeypatch.setattr(gui_module.sys, "platform", "win32")
+    monkeypatch.setattr(gui_module, "QProcess", FakeProcess)
+    monkeypatch.setattr(gui_module, "_windows_explorer_path", lambda: None)
+
+    assert not show_in_folder(result)
+    assert calls == []
+
+
+@pytest.mark.skipif(
+    gui_module.sys.platform != "win32",
+    reason="Windows directory API is unavailable",
+)
+def test_windows_explorer_path_is_absolute_and_exists() -> None:
+    explorer = gui_module._windows_explorer_path()
+
+    assert explorer is not None
+    assert explorer.is_absolute()
+    assert explorer.is_file()
+    assert explorer.name.casefold() == "explorer.exe"
+
+
+def test_show_in_folder_uses_finder_on_macos(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = tmp_path / "slides.pptx"
+    result.write_bytes(b"pptx")
+    calls: list[tuple[str, list[str]]] = []
+
+    class FakeProcess:
+        @staticmethod
+        def startDetached(program: str, arguments: list[str]) -> tuple[bool, int]:
+            calls.append((program, arguments))
+            return True, 99
+
+    monkeypatch.setattr(gui_module.sys, "platform", "darwin")
+    monkeypatch.setattr(gui_module, "QProcess", FakeProcess)
+
+    assert show_in_folder(result)
+    assert calls == [("/usr/bin/open", ["-R", str(result.resolve())])]
+
+
+def test_show_in_folder_opens_parent_on_other_platforms(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = tmp_path / "slides.pptx"
+    result.write_bytes(b"pptx")
+    opened_urls = []
+
+    class FakeDesktopServices:
+        @staticmethod
+        def openUrl(url):  # type: ignore[no-untyped-def]
+            opened_urls.append(url)
+            return True
+
+    monkeypatch.setattr(gui_module.sys, "platform", "linux")
+    monkeypatch.setattr(gui_module, "QDesktopServices", FakeDesktopServices)
+
+    assert show_in_folder(result)
+    assert [url.toLocalFile() for url in opened_urls] == [str(tmp_path.resolve())]
+
+
+@pytest.mark.parametrize("size", [(500, 400), (760, 680)])
+@pytest.mark.parametrize("scheme", [Qt.ColorScheme.Light, Qt.ColorScheme.Dark])
+def test_window_content_remains_accessible_at_supported_sizes(
+    application: RastrioApplication,
+    size: tuple[int, int],
+    scheme: Qt.ColorScheme,
+) -> None:
+    window = MainWindow()
+    window.apply_color_scheme(scheme)
+    window.resize(*size)
+    window.show()
+    application.processEvents()
+
+    assert not window.grab().isNull()
+    assert window.scroll_area.frameWidth() == 0
+    assert window.scroll_area.horizontalScrollBar().maximum() == 0
+    if size == (500, 400):
+        assert window.scroll_area.verticalScrollBar().maximum() > 0
+        window.scroll_area.ensureWidgetVisible(window.convert_button)
+        application.processEvents()
+        assert window.convert_button.isVisibleTo(window.scroll_area.viewport())
+    else:
+        assert window.convert_button.isVisibleTo(window.scroll_area.viewport())
+
     window.close()
     application.processEvents()
 
@@ -378,6 +581,40 @@ def test_reveal_controls_clear_a_result_deleted_outside_the_app(
     assert window.reveal_button.isHidden()
     assert window.status_label.text() == "The converted file is no longer available."
     assert window.status_dot.property("state") == "error"
+
+    window.close()
+    application.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("opened", "expected_status"),
+    [
+        (True, "Ready"),
+        (False, "Could not open the output folder."),
+    ],
+)
+def test_reveal_result_uses_platform_folder_helper(
+    application: RastrioApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    opened: bool,
+    expected_status: str,
+) -> None:
+    result = tmp_path / "converted.pptx"
+    result.write_bytes(b"pptx")
+    revealed: list[Path] = []
+    monkeypatch.setattr(
+        gui_module,
+        "show_in_folder",
+        lambda path: revealed.append(path) or opened,
+    )
+    window = MainWindow()
+    window.last_result = result
+
+    window.reveal_result()
+
+    assert revealed == [result]
+    assert window.status_label.text() == expected_status
 
     window.close()
     application.processEvents()

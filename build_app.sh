@@ -49,6 +49,13 @@ if [[ "$PROJECT_VERSION" != "$PACKAGE_VERSION" ]]; then
   exit 1
 fi
 EXPECTED_VERSION="$PROJECT_VERSION"
+MAC_VERSION_PAIR="$("$PYTHON" "$ROOT/scripts/versioning.py" "$EXPECTED_VERSION")"
+IFS=$'\t' read -r EXPECTED_MAC_SHORT_VERSION EXPECTED_MAC_BUILD_VERSION \
+  <<< "$MAC_VERSION_PAIR"
+if [[ -z "$EXPECTED_MAC_SHORT_VERSION" || -z "$EXPECTED_MAC_BUILD_VERSION" ]]; then
+  echo "Unable to derive macOS bundle versions from $EXPECTED_VERSION." >&2
+  exit 1
+fi
 BINARY_ARCHIVE_NAME="Rastrio-${EXPECTED_VERSION}-macOS-arm64.zip"
 SOURCE_ARCHIVE_NAME="Rastrio-${EXPECTED_VERSION}-source.zip"
 
@@ -127,12 +134,12 @@ validate_bundled_icon() {
     exit 1
   fi
   version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$info_plist")"
-  if [[ "$version" != "$EXPECTED_VERSION" ]]; then
+  if [[ "$version" != "$EXPECTED_MAC_SHORT_VERSION" ]]; then
     echo "Unexpected app version ($label): $version" >&2
     exit 1
   fi
   build_version="$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$info_plist")"
-  if [[ "$build_version" != "$EXPECTED_VERSION" ]]; then
+  if [[ "$build_version" != "$EXPECTED_MAC_BUILD_VERSION" ]]; then
     echo "Unexpected app build version ($label): $build_version" >&2
     exit 1
   fi

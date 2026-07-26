@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+import zipfile
+
+from PIL import Image
+import pytest
+
+from scripts import make_ico
+from scripts import verify_windows_release as windows_release
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_windows_ico_is_deterministic_and_uses_taskbar_friendly_slots() -> None:
+    artwork = ROOT / "assets" / "Rastrio-artwork-1024.png"
+    expected = make_ico.make_ico(make_ico.icon_images(artwork))
+    tracked = ROOT / "assets" / "Rastrio.ico"
+
+    if tracked.is_file():
+        assert tracked.read_bytes() == expected
+    make_ico.validate_ico(expected, make_ico.icon_images(artwork))
+
+    master = make_ico.windows_icon_master(artwork)
+    thresholded = master.getchannel("A").point(
+        lambda value: 255 if value >= 128 else 0
+    )
+    assert thresholded.getbbox() == (64, 64, 960, 960)
+    assert make_ico.ICON_SIZES == (16, 20, 24, 32, 40, 48, 64, 128, 256)
+
+    with Image.open(BytesIO(expected)) as opened:
+        assert opened.format == "ICO"
+        assert opened.size == (256, 256)
+
+
+def test_windows_manifest_is_non_elevated_and_dpi_aware() -> None:
+    manifest = (ROOT / "assets" / "Rastrio.exe.manifest").read_text(
+        encoding="utf-8"
+    )
+    compact = "".join(manifest.split()).casefold()
+    assert 'requestedexecutionlevellevel="asinvoker"uiaccess="false"' in compact
+    assert "requireadministrator" not in compact
+    assert "highestavailable" not in compact
+    assert ">permonitorv2</dpiawareness>" in compact
+    assert ">true</longpathaware>" in compact
+    assert "processorarchitecture=\"amd64\"" in compact
+
+
+def test_windows_spec_is_onedir_windowed_x64_packaging() -> None:
+    spec = (ROOT / "Rastrio-Windows.spec").read_text(encoding="utf-8")
+    assert "console=False" in spec
+    assert spec.count("upx=False") == 2
+    assert 'contents_directory="_internal"' in spec
+    assert 'icon=str(root / "assets" / "Rastrio.ico")' in spec
+    assert 'manifest=str(root / "assets" / "Rastrio.exe.manifest")' in spec
+    assert "BUNDLE(" not in spec
+    assert "COLLECT(" in spec
+
+
+def test_windows_lock_is_exact_and_contains_packaging_requirements() -> None:
+    locked = windows_release.parse_lock(
+        ROOT / "requirements-lock-windows-x64.txt"
+    )
+    assert locked["pyinstaller"] == "6.21.0"
+    assert locked["pymupdf"] == "1.28.0"
+    assert locked["pyside6-essentials"] == "6.11.1"
+    assert locked["pefile"] == "2024.8.26"
+    assert locked["pywin32-ctypes"] == "0.2.3"
+
+
+def test_wheelhouse_inventory_is_exact_sorted_and_recheckable(
+    tmp_path: Path,
+) -> None:
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    alpha = wheelhouse / "alpha-1.0-py3-none-any.whl"
+    beta = wheelhouse / "beta-2.0-cp314-cp314-win_amd64.whl"
+    alpha.write_bytes(b"alpha wheel")
+    beta.write_bytes(b"beta wheel")
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("alpha==1.0\nbeta==2.0\n", encoding="utf-8")
+    inventory = tmp_path / "WINDOWS_WHEELHOUSE_SHA256SUMS.txt"
+
+    windows_release.verify_or_write_wheelhouse_inventory(
+        wheelhouse,
+        lock,
+        inventory,
+        check=False,
+    )
+    assert inventory.read_text(encoding="utf-8") == (
+        f"{hashlib.sha256(alpha.read_bytes()).hexdigest()}  {alpha.name}\n"
+        f"{hashlib.sha256(beta.read_bytes()).hexdigest()}  {beta.name}\n"
+    )
+    windows_release.verify_or_write_wheelhouse_inventory(
+        wheelhouse,
+        lock,
+        inventory,
+        check=True,
+    )
+    beta.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="missing or stale"):
+        windows_release.verify_or_write_wheelhouse_inventory(
+            wheelhouse,
+            lock,
+            inventory,
+            check=True,
+        )
+
+
+def test_windows_archive_is_byte_stable_and_has_one_safe_root(
+    tmp_path: Path,
+) -> None:
+    bundle = tmp_path / "Rastrio"
+    internal = bundle / "_internal"
+    internal.mkdir(parents=True)
+    (bundle / "Rastrio.exe").write_bytes(b"fixture executable")
+    (internal / "fixture.txt").write_text("fixture\n", encoding="utf-8")
+
+    first = tmp_path / "first.zip"
+    second = tmp_path / "second.zip"
+    version = "0.4.0-beta.1"
+    windows_release.create_archive(bundle, first, version)
+    windows_release.create_archive(bundle, second, version)
+
+    assert first.read_bytes() == second.read_bytes()
+    windows_release.verify_archive_members(
+        first,
+        windows_release.archive_root_name(version),
+    )
+    with zipfile.ZipFile(first) as archive:
+        assert archive.namelist() == [
+            "Rastrio-0.4.0-beta.1-Windows-x64/",
+            "Rastrio-0.4.0-beta.1-Windows-x64/_internal/",
+            "Rastrio-0.4.0-beta.1-Windows-x64/_internal/fixture.txt",
+            "Rastrio-0.4.0-beta.1-Windows-x64/Rastrio.exe",
+        ]
+
+
+def test_windows_archive_rejects_path_traversal(tmp_path: Path) -> None:
+    archive_path = tmp_path / "unsafe.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(
+            windows_release.zip_info(
+                "Rastrio-0.4.0-beta.1-Windows-x64/",
+                directory=True,
+            ),
+            b"",
+        )
+        archive.writestr(
+            windows_release.zip_info(
+                "Rastrio-0.4.0-beta.1-Windows-x64/../outside.txt",
+                directory=False,
+            ),
+            b"unsafe",
+        )
+    with pytest.raises(ValueError, match="unsafe Windows ZIP member"):
+        windows_release.verify_archive_members(
+            archive_path,
+            windows_release.archive_root_name("0.4.0-beta.1"),
+        )
+
+
+def test_self_test_report_contract_accepts_success_and_rejects_failed_without_error(
+    tmp_path: Path,
+) -> None:
+    report = tmp_path / "self-test.json"
+    report.write_text(
+        json.dumps(
+            {
+                "version": "0.4.0-beta.1",
+                "platform": "win32",
+                "pdf": "passed",
+                "gui": "passed",
+                "status": "passed",
+            }
+        ),
+        encoding="utf-8",
+    )
+    parsed = windows_release.validate_self_test_report(report, "0.4.0-beta.1")
+    assert parsed["status"] == "passed"
+
+    report.write_text(
+        json.dumps(
+            {
+                "version": "0.4.0-beta.1",
+                "platform": "win32",
+                "pdf": "failed",
+                "gui": "not_run",
+                "status": "failed",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="diagnostic error"):
+        windows_release.validate_self_test_report(report, "0.4.0-beta.1")
+
+
+def test_native_inventory_gate_requires_every_runtime_family() -> None:
+    paths = [
+        "Rastrio.exe",
+        "_internal/python314.dll",
+        "_internal/pymupdf/_mupdf.pyd",
+        "_internal/PySide6/QtCore.pyd",
+        "_internal/PySide6/QtGui.pyd",
+        "_internal/PySide6/QtWidgets.pyd",
+        "_internal/shiboken6/Shiboken.pyd",
+        "_internal/PySide6/Qt/bin/Qt6Core.dll",
+        "_internal/PySide6/Qt/bin/Qt6Gui.dll",
+        "_internal/PySide6/Qt/bin/Qt6Widgets.dll",
+        "_internal/PIL/_imaging.cp314-win_amd64.pyd",
+        "_internal/PySide6/plugins/platforms/qwindows.dll",
+        "_internal/PySide6/plugins/platforms/qoffscreen.dll",
+    ]
+    inventory = [{"path": path} for path in paths]
+    windows_release.validate_native_requirements(inventory)
+
+    without_qwindows = [
+        item
+        for item in inventory
+        if not str(item["path"]).endswith("qwindows.dll")
+    ]
+    with pytest.raises(ValueError, match="Qt Windows platform plugin"):
+        windows_release.validate_native_requirements(without_qwindows)
+
+
+def test_archive_root_preserves_raw_public_beta_version() -> None:
+    assert windows_release.archive_root_name("0.4.0-beta.1") == (
+        "Rastrio-0.4.0-beta.1-Windows-x64"
+    )
+    assert windows_release.numeric_version("0.4.0-beta.1") == (0, 4, 0, 1)
+
+
+def test_windows_workflow_builds_without_release_permissions() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "windows-ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "runs-on: windows-2022" in workflow
+    assert "runs-on: windows-2025" in workflow
+    assert "python-version: 3.14.6" in workflow
+    assert "--only-binary=:all:" in workflow
+    assert "--no-index" in workflow
+    assert "WINDOWS_WHEELHOUSE_SHA256SUMS.txt" in workflow
+    assert "actions/checkout@v6" in workflow
+    assert "actions/upload-artifact@v7" in workflow
+    assert "actions/download-artifact@v8" in workflow
+    assert "permissions:\n  contents: read" in workflow
+    assert "gh release" not in workflow
+    assert "softprops/action-gh-release" not in workflow
+
+
+def test_build_script_uses_fresh_extraction_report_contract() -> None:
+    script = (ROOT / "build_windows.ps1").read_text(encoding="utf-8")
+    assert "Rastrio-$Version-Windows-x64.zip" in script
+    assert '"check-bundle"' in script
+    assert '"check-archive"' in script
+    assert script.count('"--run-self-test"') == 2
+    assert "windows-verification-report.json" in script
+    assert "SHA256SUMS.txt" in script
+
+
+def test_build_script_removes_only_stale_windows_release_outputs() -> None:
+    script = (ROOT / "build_windows.ps1").read_text(encoding="utf-8")
+    cleanup = """
+    Get-ChildItem -LiteralPath $OutputDirectory -File | Where-Object {
+        $_.Name -like "Rastrio-*-Windows-x64.zip" -or
+        $_.Name -in @(
+            "SHA256SUMS.txt",
+            "WINDOWS_WHEELHOUSE_SHA256SUMS.txt",
+            "windows-verification-report.json"
+        )
+    } | Remove-Item -Force
+"""
+    assert cleanup.strip() in script
+    assert "Remove-Item -LiteralPath $OutputDirectory" not in script

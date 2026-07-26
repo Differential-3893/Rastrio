@@ -152,7 +152,9 @@ def test_bundle_is_deterministic_and_preserves_upstream_archives(
                 f"{third_party.BUNDLE_ROOT}/{third_party.MANIFEST_NAME}"
             )
         )
-        assert manifest["release"] == "Rastrio 0.3.1"
+        assert manifest["release"] == (
+            f"Rastrio {third_party.RELEASE_VERSION}"
+        )
         assert manifest["format_version"] == 1
         assert len(manifest["artifacts"]) == 7
         for artifact in artifacts:

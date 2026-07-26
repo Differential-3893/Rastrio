@@ -84,6 +84,11 @@ elif [[ "$SOURCE_OFFLINE" != "0" ]]; then
   exit 1
 fi
 .venv/bin/python scripts/install_pymupdf_from_source.py "${SOURCE_BUILD_ARGS[@]}"
+# Remove the pre-0.4 macOS-specific distribution metadata before installing
+# the platform-neutral package name into an existing developer environment.
+if .venv/bin/python -m pip show rastrio-macos >/dev/null 2>&1; then
+  .venv/bin/python -m pip uninstall --yes rastrio-macos
+fi
 .venv/bin/python -m pip install --no-deps --no-build-isolation -e .
 .venv/bin/python scripts/make_app_icon.py \
   assets/Rastrio-artwork-1024.png assets/Rastrio-1024.png

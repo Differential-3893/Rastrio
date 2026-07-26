@@ -1,10 +1,18 @@
-# Third-Party Corresponding Source for Rastrio 0.3.1
+# Third-Party Corresponding Source for Rastrio 0.4.0-beta.1
 
-The Rastrio 0.3.1 macOS arm64 binary is distributed with
-`Rastrio-0.3.1-third-party-source.zip`. That archive preserves the unchanged
-official source archives listed below. `UPSTREAM_SOURCE_SHA256SUMS.txt` inside
-the ZIP records the same filenames and SHA-256 hashes; the adjacent
-`THIRD_PARTY_SOURCE_SHA256SUMS.txt` release asset verifies the outer ZIP.
+Rastrio 0.4.0-beta.1 platform binaries are distributed with
+`Rastrio-0.4.0-beta.1-third-party-source.zip`. That archive preserves the
+unchanged official source archives listed below.
+`UPSTREAM_SOURCE_SHA256SUMS.txt` inside the ZIP records the same filenames and
+SHA-256 hashes; the adjacent `THIRD_PARTY_SOURCE_SHA256SUMS.txt` release asset
+verifies the outer ZIP.
+
+The list was verified for the macOS arm64 build. It may be used for a Windows
+x64 binary only after the final portable directory inventory confirms that the
+same component versions and source modules cover every conveyed PyMuPDF,
+MuPDF, Qt, PySide6, Shiboken6, and Qt plug-in binary. If Windows packaging adds
+a module or native dependency whose corresponding source is not represented
+below, the source bundle and this manifest must be updated before publication.
 
 | Component | Official source archive | Bytes | SHA-256 |
 | --- | --- | ---: | --- |
@@ -16,17 +24,24 @@ the ZIP records the same filenames and SHA-256 hashes; the adjacent
 | Qt Image Formats 6.11.1 | [qtimageformats-everywhere-src-6.11.1.tar.xz](https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qtimageformats-everywhere-src-6.11.1.tar.xz) | 2,032,792 | `b2bf6c6845ac175ed7f819145483ba4676f617aaa6a5012c8efee63c8bbac413` |
 | Qt Translations 6.11.1 | [qttranslations-everywhere-src-6.11.1.tar.xz](https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qttranslations-everywhere-src-6.11.1.tar.xz) | 1,684,616 | `37c02c81206594c7bb4edca85ac93e8e55a9836b70c960fde6cb0f8623ec5677` |
 
-Rastrio builds PyMuPDF 1.28.0 locally from the listed PyMuPDF source
-distribution and the listed MuPDF 1.28.0 source release, then verifies both
-runtime version identifiers before packaging. The PyMuPDF source distribution
-does not contain MuPDF's source, so both AGPL-covered archives are included.
-The official MuPDF source release is used instead of an automatically generated
-Git tag archive because the upstream repository uses submodules.
+The verified macOS build compiles PyMuPDF 1.28.0 locally from the listed
+PyMuPDF source distribution and the listed MuPDF 1.28.0 source release, then
+verifies both runtime version identifiers before packaging. The Windows x64
+beta uses the pinned official PyPI wheel, records the wheel's SHA-256 in the
+Windows wheelhouse inventory, and must verify that its PyMuPDF and MuPDF runtime
+identifiers are both 1.28.0 before it can share this source set. The PyMuPDF
+source distribution does not contain MuPDF's source, so both AGPL-covered
+archives are included. The official MuPDF source release is used instead of an
+automatically generated Git tag archive because the upstream repository uses
+submodules.
 
-The Qt subset matches the code actually conveyed in Rastrio: QtCore, QtDBus,
-QtGui, QtNetwork, QtSvg, and QtWidgets; the packaged platform, image-format,
-icon, style, TLS, and network plug-ins; the distributed translations; and the
-PySide/Shiboken bindings. No Qt QML, Quick, or QtHelp binary is included.
+For macOS arm64, the Qt subset matches the code actually conveyed in Rastrio:
+QtCore, QtDBus, QtGui, QtNetwork, QtSvg, and QtWidgets; the packaged platform,
+image-format, icon, style, TLS, and network plug-ins; the distributed
+translations; and the PySide/Shiboken bindings. No Qt QML, Quick, or QtHelp
+binary is included. The Windows verifier must separately confirm its Qt DLL
+and plug-in subset, including `qwindows.dll`, rather than assuming the macOS
+inventory.
 
 The source bundle is created and verified by
 `scripts/prepare_third_party_sources.py`. `LGPL_RELINKING.md` explains how to

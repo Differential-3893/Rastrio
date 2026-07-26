@@ -1,12 +1,40 @@
 # Third-Party Notices
 
-This notice applies to the Rastrio 0.3.1 macOS arm64 distribution. Rastrio is
-licensed separately under the GNU Affero General Public License, version 3 or
-later, as stated in `LICENSE`.
+This notice applies to Rastrio 0.4.0-beta.1 platform binaries only after the
+final bundle for that platform has passed the inventory gate below. The
+macOS arm64 and Windows x64 portable build targets share the application
+dependencies listed here, but platform runtimes and native libraries can
+differ. Rastrio is licensed separately under the GNU Affero General Public
+License, version 3 or later, as stated in `LICENSE`.
 
-The versions below were taken from the locked build environment and the
-packaged application. Copyright remains with the respective authors. A project
-name or trademark is used only to identify the software that Rastrio includes.
+The versions below come from the locked build inputs and must be confirmed
+against each final packaged application before publication. Copyright remains
+with the respective authors. A project name or trademark is used only to
+identify the software that Rastrio includes.
+
+## Platform bundle inventory gate
+
+Before any Windows binary is published, the final extracted portable directory
+must be inspected after PyInstaller has completed. The release verifier must
+record and review:
+
+- every `.exe`, `.dll`, and `.pyd`, including architecture and version where
+  available;
+- the embedded CPython runtime and its native dependencies;
+- every PySide6, Shiboken6, and Qt DLL and plug-in, including
+  `platforms/qwindows.dll`;
+- Pillow image-codec libraries and other native wheel contents;
+- PyMuPDF and MuPDF runtime version identifiers and source provenance; and
+- any Microsoft runtime or other system-adjacent library actually copied into
+  the portable folder.
+
+The inventory must be compared with this notice, the bundled texts under
+`legal/licenses/`, and `legal/THIRD_PARTY_SOURCE.md`. A missing notice,
+unexpected binary, architecture mismatch, or unaccounted dependency blocks
+publication even if the application self-test passes. The Windows ZIP,
+inventory result, source ZIP, and notices must all come from the same clean
+tagged source tree. Windows CI artifacts are beta inputs until the downloaded
+archive also passes `docs/WINDOWS_BETA_TESTING.md`.
 
 ## Runtime components
 
@@ -37,8 +65,9 @@ zlib-ng. Their copyright and license notices are collected in Pillow's
 upstream `LICENSE` linked in the table above. Those component licenses, rather
 than the Pillow license alone, govern the corresponding native libraries.
 
-The packaged Homebrew CPython runtime also links the following independently
-licensed libraries observed in the Rastrio 0.3.1 bundle:
+The packaged Homebrew CPython runtime in the macOS arm64 build also links the
+following independently licensed libraries observed in that Rastrio
+0.4.0-beta.1 bundle:
 
 | Library | Bundled version | License | Upstream |
 | --- | ---: | --- | --- |
@@ -60,6 +89,13 @@ GNU AGPL version 3 text is reproduced in `LICENSE`. The corresponding source
 arrangements for Rastrio and bundled AGPL-covered components are described in
 `SOURCE_OFFER.md`.
 
+The verified macOS arm64 package builds PyMuPDF from the conveyed PyMuPDF and
+MuPDF source archives. The Windows x64 beta uses the pinned official PyPI
+wheel, records its SHA-256 in the Windows wheelhouse inventory, and verifies
+the PyMuPDF and MuPDF runtime identifiers before packaging. Both platform
+release paths convey the matching PyMuPDF 1.28.0 and MuPDF 1.28.0 source
+archives; a version or inventory mismatch blocks publication.
+
 Artifex, MuPDF, and their logos and marks belong to their respective owners.
 No commercial Artifex license is asserted by this distribution.
 
@@ -80,8 +116,8 @@ engineer the combined work when necessary to debug those modifications, as
 required by LGPLv3. Rastrio's license does not impose an additional restriction
 on those rights. The exact Qt and Qt for Python source archives conveyed with
 this release are recorded in `legal/THIRD_PARTY_SOURCE.md`.
-`legal/LGPL_RELINKING.md` gives practical library-replacement, ad-hoc
-re-signing, and full-rebuild instructions.
+`legal/LGPL_RELINKING.md` gives practical macOS framework replacement, Windows
+DLL replacement, signing-impact, and full-rebuild instructions.
 
 ### CPython 3.14.6
 
@@ -221,6 +257,13 @@ combinations with other programs and to distribute those combinations without
 restriction arising solely from those embedded files. PyInstaller runtime
 hooks are Apache-2.0. The complete terms are at
 <https://pyinstaller.org/en/stable/license.html>.
+
+Rastrio includes the PyInstaller notice for transparency. The Bootloader
+Exception does not replace or weaken the AGPL and LGPL obligations of Rastrio,
+PyMuPDF/MuPDF, Qt, PySide6, Shiboken6, or any other bundled dependency. If a
+modified PyInstaller bootloader is distributed to reduce antivirus false
+positives, the corresponding modifications to PyInstaller itself must also be
+handled under PyInstaller's applicable GPL terms.
 
 ## No endorsement
 

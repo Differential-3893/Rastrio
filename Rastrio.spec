@@ -1,13 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 from pathlib import Path
+import sys
 import tomllib
 
 
 root = Path(SPECPATH)
+sys.path.insert(0, str(root / "scripts"))
+from versioning import mac_bundle_versions
+
+
 project_version = tomllib.loads(
     (root / "pyproject.toml").read_text(encoding="utf-8")
 )["project"]["version"]
+mac_short_version, mac_build_version = mac_bundle_versions(project_version)
 legal_documents = (
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
@@ -73,7 +79,7 @@ app = BUNDLE(
     name="Rastrio.app",
     icon=str(root / "assets" / "Rastrio.icns"),
     bundle_identifier="com.sangwonlee.rastrio",
-    version=project_version,
+    version=mac_short_version,
     info_plist={
         "CFBundleName": "Rastrio",
         "CFBundleDisplayName": "Rastrio",
@@ -82,7 +88,8 @@ app = BUNDLE(
         "LSMinimumSystemVersion": "26.0",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleLocalizations": ["en"],
-        "CFBundleVersion": project_version,
+        "CFBundleShortVersionString": mac_short_version,
+        "CFBundleVersion": mac_build_version,
         "CFBundleDocumentTypes": [
             {
                 "CFBundleTypeName": "PDF Document",

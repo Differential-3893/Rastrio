@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import ctypes
 import sys
 import threading
 from pathlib import Path
 
 from PySide6.QtCore import (
+    QDir,
     QEvent,
     QObject,
     QPointF,
@@ -12,6 +14,7 @@ from PySide6.QtCore import (
     QRectF,
     Qt,
     QThread,
+    QUrl,
     Signal,
     Slot,
 )
@@ -19,6 +22,7 @@ from PySide6.QtGui import (
     QAction,
     QColor,
     QCloseEvent,
+    QDesktopServices,
     QDragEnterEvent,
     QDragLeaveEvent,
     QDropEvent,
@@ -45,6 +49,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -68,14 +73,30 @@ BRAND_ARTWORK_NAME = "Rastrio-artwork-1024.png"
 LEGAL_DIRECTORY_NAME = "legal"
 
 
-def resource_path(filename: str) -> Path:
-    candidates: list[Path] = []
+def _frozen_runtime_roots() -> list[Path]:
+    """Return data roots used by PyInstaller one-dir and macOS app bundles."""
+    roots: list[Path] = []
     bundle_root = getattr(sys, "_MEIPASS", None)
     if bundle_root:
-        candidates.append(Path(bundle_root) / "assets" / filename)
+        roots.append(Path(bundle_root))
     if getattr(sys, "frozen", False):
-        contents = Path(sys.executable).resolve().parent.parent
-        candidates.append(contents / "Resources" / "assets" / filename)
+        executable_directory = Path(sys.executable).resolve().parent
+        roots.extend(
+            [
+                executable_directory / "_internal",
+                executable_directory,
+            ]
+        )
+        if sys.platform == "darwin":
+            roots.append(executable_directory.parent / "Resources")
+    return list(dict.fromkeys(roots))
+
+
+def resource_path(filename: str) -> Path:
+    candidates = [
+        root / "assets" / filename
+        for root in _frozen_runtime_roots()
+    ]
     candidates.append(Path(__file__).resolve().parent.parent / "assets" / filename)
     for candidate in candidates:
         if candidate.is_file():
@@ -84,15 +105,10 @@ def resource_path(filename: str) -> Path:
 
 
 def legal_resource_path(filename: str) -> Path:
-    candidates: list[Path] = []
-    bundle_root = getattr(sys, "_MEIPASS", None)
-    if bundle_root:
-        candidates.append(Path(bundle_root) / LEGAL_DIRECTORY_NAME / filename)
-    if getattr(sys, "frozen", False):
-        contents = Path(sys.executable).resolve().parent.parent
-        candidates.append(
-            contents / "Resources" / LEGAL_DIRECTORY_NAME / filename
-        )
+    candidates = [
+        root / LEGAL_DIRECTORY_NAME / filename
+        for root in _frozen_runtime_roots()
+    ]
     candidates.append(Path(__file__).resolve().parent.parent / filename)
     for candidate in candidates:
         if candidate.is_file():
@@ -106,6 +122,60 @@ def read_legal_document(filename: str) -> str:
         return path.read_text(encoding="utf-8")
     except OSError:
         return "The bundled legal document could not be loaded."
+
+
+def _detached_process_started(result: object) -> bool:
+    """Normalize Qt's bool and ``(bool, pid)`` startDetached overloads."""
+    if isinstance(result, tuple):
+        return bool(result[0]) if result else False
+    return bool(result)
+
+
+def _windows_explorer_path() -> Path | None:
+    """Locate Explorer from the Windows directory without executable searching."""
+    if sys.platform != "win32":
+        return None
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_windows_directory = kernel32.GetWindowsDirectoryW
+        get_windows_directory.argtypes = [
+            ctypes.POINTER(ctypes.c_wchar),
+            ctypes.c_uint,
+        ]
+        get_windows_directory.restype = ctypes.c_uint
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = int(get_windows_directory(buffer, len(buffer)))
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    if length == 0 or length >= len(buffer):
+        return None
+    explorer = Path(buffer.value) / "explorer.exe"
+    return explorer if explorer.is_file() else None
+
+
+def show_in_folder(path: Path) -> bool:
+    """Reveal a file in Finder/Explorer, or open its folder elsewhere."""
+    resolved = path.expanduser().resolve()
+    if sys.platform == "darwin":
+        return _detached_process_started(
+            QProcess.startDetached("/usr/bin/open", ["-R", str(resolved)])
+        )
+    if sys.platform == "win32":
+        explorer = _windows_explorer_path()
+        if explorer is None:
+            return False
+        native_path = QDir.toNativeSeparators(str(resolved))
+        return _detached_process_started(
+            QProcess.startDetached(
+                str(explorer),
+                [f"/select,{native_path}"],
+            )
+        )
+    return bool(
+        QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(resolved.parent))
+        )
+    )
 
 
 class BrandIcon(QWidget):
@@ -359,8 +429,16 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Rastrio")
-        self.resize(760, 680)
-        self.setMinimumSize(680, 680)
+        self.setMinimumSize(500, 400)
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            self.resize(760, 680)
+        else:
+            available = screen.availableGeometry()
+            self.resize(
+                max(self.minimumWidth(), min(760, available.width() - 24)),
+                max(self.minimumHeight(), min(680, available.height() - 24)),
+            )
 
         self.source_path: Path | None = None
         self._source_info: PdfInfo | None = None
@@ -384,12 +462,17 @@ class MainWindow(QMainWindow):
         self.open_action.triggered.connect(self.choose_pdf)
 
         self.convert_action = QAction("Convert to PPTX", self)
+        primary_modifier = (
+            Qt.KeyboardModifier.MetaModifier
+            if sys.platform == "darwin"
+            else Qt.KeyboardModifier.ControlModifier
+        )
         self.convert_action.setShortcut(
-            QKeySequence(Qt.KeyboardModifier.MetaModifier | Qt.Key.Key_Return)
+            QKeySequence(primary_modifier | Qt.Key.Key_Return)
         )
         self.convert_action.triggered.connect(self.start_conversion)
 
-        self.reveal_action = QAction("Show in Finder", self)
+        self.reveal_action = QAction("Show in Folder", self)
         self.reveal_action.triggered.connect(self.reveal_result)
 
         self.quit_action = QAction("Quit Rastrio", self)
@@ -444,7 +527,7 @@ class MainWindow(QMainWindow):
         dialog.setInformativeText(
             "Convert PDF presentation pages into image-based PowerPoint slides.\n\n"
             "Licensed under GNU AGPL version 3 or later.\n"
-            "PDF processing stays on this Mac."
+            "PDF processing stays on this computer."
         )
         dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
         dialog.exec()
@@ -503,7 +586,7 @@ class MainWindow(QMainWindow):
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(self.cancel_conversion)
 
-        self.reveal_button = QPushButton("Show in Finder")
+        self.reveal_button = QPushButton("Show in Folder")
         self.reveal_button.setObjectName("ghostButton")
         self.reveal_button.setVisible(False)
         self.reveal_button.clicked.connect(self.reveal_result)
@@ -612,7 +695,16 @@ class MainWindow(QMainWindow):
         central = QWidget()
         central.setObjectName("centralSurface")
         central.setLayout(main_layout)
-        self.setCentralWidget(central)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setObjectName("mainScrollArea")
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.scroll_area.setWidget(central)
+        self.setCentralWidget(self.scroll_area)
 
         self.setTabOrder(self.drop_area, self.quality_combo)
         self.setTabOrder(self.quality_combo, self.output_edit)
@@ -633,6 +725,11 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _light_stylesheet() -> str:
         return """
+            QScrollArea#mainScrollArea,
+            QScrollArea#mainScrollArea QWidget#qt_scrollarea_viewport {
+                border: none;
+                background: #f2f5fa;
+            }
             QWidget#centralSurface { background: #f2f5fa; color: #172033; }
             QFrame#hero {
                 border: 1px solid #203867;
@@ -775,6 +872,11 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _dark_stylesheet() -> str:
         return """
+            QScrollArea#mainScrollArea,
+            QScrollArea#mainScrollArea QWidget#qt_scrollarea_viewport {
+                border: none;
+                background: #0b1018;
+            }
             QWidget#centralSurface { background: #0b1018; color: #eef3fb; }
             QFrame#hero {
                 border: 1px solid #2f4d86;
@@ -1156,7 +1258,8 @@ class MainWindow(QMainWindow):
             self._set_status("The converted file is no longer available.", "error")
             self._sync_action_state()
             return
-        QProcess.startDetached("/usr/bin/open", ["-R", str(self.last_result)])
+        if not show_in_folder(self.last_result):
+            self._set_status("Could not open the output folder.", "error")
 
     def _confirm_cancel_and_quit(self) -> bool:
         dialog = QMessageBox(self)

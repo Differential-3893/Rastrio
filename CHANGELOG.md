@@ -2,9 +2,18 @@
 
 This file records user-visible and distribution-relevant changes to Rastrio.
 
-## Unreleased
+## 0.4.0-beta.1 - 2026-07-26
 
-No changes yet.
+### Added
+
+- Added the Windows x64 portable beta build, verification, CI, legal inventory,
+  and manual acceptance workflow.
+
+### Changed
+
+- Generalized project metadata and documentation from macOS-only
+  `rastrio-macos` packaging to the multi-platform `rastrio-desktop`
+  distribution while preserving the existing macOS arm64 release path.
 
 ## 0.3.1 - 2026-07-18
 

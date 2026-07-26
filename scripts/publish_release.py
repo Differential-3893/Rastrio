@@ -59,20 +59,26 @@ LEGAL_SUPPORT_FILES = (
 SOURCE_REQUIRED_FILES = frozenset(
     {
         ".gitignore",
+        ".github/workflows/windows-ci.yml",
         "CHANGELOG.md",
         "README.md",
+        "Rastrio-Windows.spec",
         "Rastrio.spec",
         "app.py",
         "build_app.sh",
+        "build_windows.ps1",
         "check_env.sh",
         "pyproject.toml",
+        "requirements-lock-windows-x64.txt",
         "requirements-lock.txt",
         "requirements.txt",
         "run_app.sh",
         "setup_env.sh",
         "docs/BUILD.md",
         "docs/INSTALL.md",
+        "docs/RELEASE_NOTES_0.4.0-beta.1.md",
         "docs/RELEASING.md",
+        "docs/WINDOWS_BETA_TESTING.md",
         "rastrio_app/__init__.py",
         "rastrio_app/converter.py",
         "rastrio_app/gui.py",
@@ -80,15 +86,21 @@ SOURCE_REQUIRED_FILES = frozenset(
         "scripts/install_pymupdf_from_source.py",
         "scripts/make_app_icon.py",
         "scripts/make_icns.py",
+        "scripts/make_ico.py",
         "scripts/prepare_third_party_sources.py",
         "scripts/publish_release.py",
         "scripts/verify_release.py",
+        "scripts/verify_windows_release.py",
+        "scripts/versioning.py",
+        "tests/test_app.py",
         "tests/test_branding.py",
         "tests/test_converter.py",
         "tests/test_gui.py",
         "tests/test_pymupdf_source_build.py",
         "tests/test_third_party_sources.py",
+        "tests/test_windows_packaging.py",
         "assets/Rastrio-artwork-1024.png",
+        "assets/Rastrio.exe.manifest",
         *LEGAL_DOCUMENTS,
         *LEGAL_SUPPORT_FILES,
     }
@@ -115,10 +127,23 @@ SOURCE_EXCLUDED_FILES = frozenset(
         ".coverage",
         "assets/Rastrio-1024.png",
         "assets/Rastrio.icns",
+        "assets/Rastrio.ico",
     }
 )
 SOURCE_EXCLUDED_SUFFIXES = frozenset(
-    {".app", ".dylib", ".o", ".pptx", ".pyc", ".pyo", ".so", ".zip"}
+    {
+        ".app",
+        ".dll",
+        ".dylib",
+        ".exe",
+        ".o",
+        ".pptx",
+        ".pyc",
+        ".pyd",
+        ".pyo",
+        ".so",
+        ".zip",
+    }
 )
 SOURCE_EXECUTABLES = frozenset(
     {"build_app.sh", "check_env.sh", "run_app.sh", "setup_env.sh"}
