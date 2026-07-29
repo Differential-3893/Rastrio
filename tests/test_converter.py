@@ -852,7 +852,8 @@ def test_raw_exclusive_copy_opens_both_files_in_binary_mode(
     assert destination.read_bytes() == source.read_bytes()
     assert len(observed_flags) >= 3
     assert all(flags & binary_flag for flags in observed_flags[:3])
-    assert observed_flags[2] & os.O_ACCMODE == os.O_WRONLY
+    access_mode_mask = os.O_WRONLY | os.O_RDWR
+    assert observed_flags[2] & access_mode_mask == os.O_WRONLY
 
 
 @pytest.mark.skipif(

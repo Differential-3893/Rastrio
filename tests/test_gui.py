@@ -17,7 +17,7 @@ from PySide6.QtGui import (
     QFont,
     QIcon,
 )
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QBoxLayout, QLabel
 
 import rastrio_app.gui as gui_module
 from rastrio_app.gui import (
@@ -324,8 +324,20 @@ def test_window_content_remains_accessible_at_supported_sizes(
         assert window.scroll_area.horizontalScrollBar().maximum() == 0
         if size == (500, 400):
             assert window.scroll_area.verticalScrollBar().maximum() > 0
-            buttons = (window.reveal_button, window.convert_button)
+            assert (
+                window.action_layout.direction()
+                == QBoxLayout.Direction.TopToBottom
+            )
+            buttons = (
+                window.reveal_button,
+                window.cancel_button,
+                window.convert_button,
+            )
         else:
+            assert (
+                window.action_layout.direction()
+                == QBoxLayout.Direction.LeftToRight
+            )
             buttons = (window.convert_button,)
         for button in buttons:
             window.scroll_area.ensureWidgetVisible(button)
@@ -340,6 +352,37 @@ def test_window_content_remains_accessible_at_supported_sizes(
         if window is not None:
             window.close()
         application.setFont(original_font)
+        application.processEvents()
+
+
+def test_action_layout_reflows_with_the_viewport(
+    application: RastrioApplication,
+) -> None:
+    window = MainWindow()
+    window.show()
+    try:
+        window.resize(760, 680)
+        application.processEvents()
+        assert (
+            window.action_layout.direction()
+            == QBoxLayout.Direction.LeftToRight
+        )
+
+        window.resize(500, 400)
+        application.processEvents()
+        assert (
+            window.action_layout.direction()
+            == QBoxLayout.Direction.TopToBottom
+        )
+
+        window.resize(760, 680)
+        application.processEvents()
+        assert (
+            window.action_layout.direction()
+            == QBoxLayout.Direction.LeftToRight
+        )
+    finally:
+        window.close()
         application.processEvents()
 
 

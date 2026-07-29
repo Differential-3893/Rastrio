@@ -35,11 +35,13 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QResizeEvent,
 )
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFileDialog,
+    QBoxLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -51,6 +53,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -426,6 +429,8 @@ class ConversionWorker(QObject):
 
 
 class MainWindow(QMainWindow):
+    COMPACT_ACTION_WINDOW_WIDTH = 600
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Rastrio")
@@ -565,7 +570,7 @@ class MainWindow(QMainWindow):
         self.quality_combo.setMinimumContentsLength(12)
         self.quality_combo.setMinimumWidth(0)
         self.quality_combo.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Fixed,
         )
         self.quality_combo.setAccessibleName("Rendering quality")
@@ -709,12 +714,12 @@ class MainWindow(QMainWindow):
         status_row.addWidget(self.reveal_button)
         content_layout.addLayout(status_row)
 
-        action_row = QHBoxLayout()
-        action_row.setSpacing(10)
-        action_row.addStretch(1)
-        action_row.addWidget(self.cancel_button)
-        action_row.addWidget(self.convert_button)
-        content_layout.addLayout(action_row)
+        self.action_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.action_layout.setSpacing(10)
+        self.action_layout.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.action_layout.addWidget(self.cancel_button)
+        self.action_layout.addWidget(self.convert_button)
+        content_layout.addLayout(self.action_layout)
 
         main_layout = QVBoxLayout()
         main_layout.setContentsMargins(24, 22, 24, 24)
@@ -743,6 +748,39 @@ class MainWindow(QMainWindow):
         self.setTabOrder(self.reveal_button, self.cancel_button)
         self.setTabOrder(self.cancel_button, self.convert_button)
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._sync_action_layout(event.size().width())
+
+    def _sync_action_layout(self, window_width: int | None = None) -> None:
+        if not hasattr(self, "action_layout"):
+            return
+        responsive_width = self.width() if window_width is None else window_width
+        scrollbar_width = self.style().pixelMetric(
+            QStyle.PixelMetric.PM_ScrollBarExtent
+        )
+        available_width = max(
+            0,
+            responsive_width - 24 * 2 - 22 * 2 - scrollbar_width,
+        )
+        horizontal_minimum = (
+            self.cancel_button.minimumSizeHint().width()
+            + self.action_layout.spacing()
+            + self.convert_button.minimumSizeHint().width()
+        )
+        should_stack = (
+            responsive_width < self.COMPACT_ACTION_WINDOW_WIDTH
+            or horizontal_minimum > available_width
+        )
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if should_stack
+            else QBoxLayout.Direction.LeftToRight
+        )
+        if self.action_layout.direction() != direction:
+            self.action_layout.setDirection(direction)
+            self.action_layout.invalidate()
+
     @Slot(object)
     def apply_color_scheme(self, scheme: object) -> None:
         self._is_dark = scheme == Qt.ColorScheme.Dark
@@ -750,6 +788,7 @@ class MainWindow(QMainWindow):
             self._is_dark = QApplication.palette().window().color().lightness() < 128
         self.setStyleSheet(self._dark_stylesheet() if self._is_dark else self._light_stylesheet())
         self.quality_combo.set_dark_mode(self._is_dark)
+        self._sync_action_layout()
         self.brand_icon.update()
 
     @staticmethod
