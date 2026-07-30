@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,7 @@ def test_console_print_escapes_unencodable_stdout(
     app._console_print("PDF → PPTX self-test: OK")
 
     assert _read_cp1252_stream(buffer, stream) == (
-        "PDF \\u2192 PPTX self-test: OK\n"
+        f"PDF \\u2192 PPTX self-test: OK{os.linesep}"
     )
 
 
@@ -59,7 +60,7 @@ def test_console_print_escapes_unencodable_stderr(
 
     assert stdout.getvalue() == ""
     assert _read_cp1252_stream(buffer, stderr) == (
-        "PDF \\u2192 PPTX self-test: failed\n"
+        f"PDF \\u2192 PPTX self-test: failed{os.linesep}"
     )
 
 
@@ -99,7 +100,7 @@ def test_successful_self_test_remains_passed_with_legacy_console_encoding(
         "status": "passed",
     }
     assert _read_cp1252_stream(buffer, stream) == (
-        "PDF \\u2192 PPTX self-test: OK\n"
+        f"PDF \\u2192 PPTX self-test: OK{os.linesep}"
     )
 
 
