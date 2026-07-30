@@ -20,6 +20,106 @@ from scripts import verify_windows_release as windows_release
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _fake_pefile_module(
+    fixed_records_per_resource_parse: int,
+) -> tuple[SimpleNamespace, dict[str, object]]:
+    state: dict[str, object] = {
+        "closed": 0,
+        "fast_load": [],
+        "resource_parses": 0,
+    }
+    manifest = (
+        b'<?xml version="1.0"?>'
+        b"<assembly><trustInfo>"
+        b'<requestedExecutionLevel level="asInvoker" uiAccess="false"/>'
+        b"</trustInfo>"
+        b"<dpiAwareness>PerMonitorV2</dpiAwareness>"
+        b"<longPathAware>true</longPathAware>"
+        b"</assembly>"
+    )
+    version_strings = {
+        b"FileDescription": b"Rastrio PDF to PowerPoint converter",
+        b"FileVersion": b"0.4.0-beta.1",
+        b"InternalName": b"Rastrio",
+        b"OriginalFilename": b"Rastrio.exe",
+        b"ProductName": b"Rastrio",
+        b"ProductVersion": b"0.4.0-beta.1",
+    }
+    fixed_record = SimpleNamespace(
+        FileVersionMS=4,
+        FileVersionLS=1,
+    )
+
+    class FakePE:
+        def __init__(self, _path: str, *, fast_load: bool) -> None:
+            fast_load_values = state["fast_load"]
+            assert isinstance(fast_load_values, list)
+            fast_load_values.append(fast_load)
+            self.FILE_HEADER = SimpleNamespace(
+                Machine=windows_release.EXPECTED_MACHINE,
+            )
+            self.OPTIONAL_HEADER = SimpleNamespace(
+                Magic=windows_release.EXPECTED_PE32_PLUS_MAGIC,
+                Subsystem=windows_release.EXPECTED_GUI_SUBSYSTEM,
+            )
+            self.sections = [SimpleNamespace(Name=b".text\x00\x00\x00")]
+            self.VS_FIXEDFILEINFO: list[SimpleNamespace] = []
+            self.FileInfo: list[list[SimpleNamespace]] = []
+            if not fast_load:
+                self.parse_data_directories()
+
+        def parse_data_directories(self, directories=None) -> None:  # type: ignore[no-untyped-def]
+            state["resource_parses"] = int(state["resource_parses"]) + 1
+            if directories is not None:
+                assert directories == [2]
+            self.VS_FIXEDFILEINFO.extend(
+                [fixed_record] * fixed_records_per_resource_parse
+            )
+            self.FileInfo.append(
+                [
+                    SimpleNamespace(
+                        StringTable=[
+                            SimpleNamespace(entries=version_strings),
+                        ],
+                    ),
+                ]
+            )
+            manifest_data = SimpleNamespace(
+                struct=SimpleNamespace(
+                    OffsetToData=4096,
+                    Size=len(manifest),
+                ),
+            )
+            manifest_language = SimpleNamespace(data=manifest_data)
+            manifest_name = SimpleNamespace(
+                directory=SimpleNamespace(entries=[manifest_language]),
+            )
+            self.DIRECTORY_ENTRY_RESOURCE = SimpleNamespace(
+                entries=[
+                    SimpleNamespace(id=3),
+                    SimpleNamespace(id=14),
+                    SimpleNamespace(id=16),
+                    SimpleNamespace(
+                        id=24,
+                        directory=SimpleNamespace(entries=[manifest_name]),
+                    ),
+                ],
+            )
+
+        def get_data(self, offset: int, size: int) -> bytes:
+            assert (offset, size) == (4096, len(manifest))
+            return manifest
+
+        def close(self) -> None:
+            state["closed"] = int(state["closed"]) + 1
+
+    module = SimpleNamespace(
+        DIRECTORY_ENTRY={"IMAGE_DIRECTORY_ENTRY_RESOURCE": 2},
+        PE=FakePE,
+    )
+    return module, state
+
+
 def test_windows_ico_is_deterministic_and_uses_taskbar_friendly_slots() -> None:
     artwork = ROOT / "assets" / "Rastrio-artwork-1024.png"
     expected = make_ico.make_ico(make_ico.icon_images(artwork))
@@ -501,6 +601,49 @@ def test_native_inventory_gate_requires_every_runtime_family() -> None:
     ]
     with pytest.raises(ValueError, match="Qt Windows platform plugin"):
         windows_release.validate_native_requirements(without_qwindows)
+
+
+def test_verify_pe_parses_one_fixed_version_resource_exactly_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pefile_module, state = _fake_pefile_module(1)
+    monkeypatch.setitem(sys.modules, "pefile", pefile_module)
+    executable = tmp_path / "Rastrio.exe"
+    executable.write_bytes(b"fixture executable")
+
+    report = windows_release.verify_pe(executable, "0.4.0-beta.1")
+
+    assert state == {
+        "closed": 1,
+        "fast_load": [True],
+        "resource_parses": 1,
+    }
+    assert report["pe_version"] == "0.4.0.1"
+
+
+@pytest.mark.parametrize("fixed_record_count", (0, 2))
+def test_verify_pe_rejects_non_unique_fixed_version_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_record_count: int,
+) -> None:
+    pefile_module, state = _fake_pefile_module(fixed_record_count)
+    monkeypatch.setitem(sys.modules, "pefile", pefile_module)
+    executable = tmp_path / "Rastrio.exe"
+    executable.write_bytes(b"fixture executable")
+
+    with pytest.raises(
+        ValueError,
+        match="must contain exactly one fixed version record",
+    ):
+        windows_release.verify_pe(executable, "0.4.0-beta.1")
+
+    assert state == {
+        "closed": 1,
+        "fast_load": [True],
+        "resource_parses": 1,
+    }
 
 
 def test_archive_root_preserves_raw_public_beta_version() -> None:

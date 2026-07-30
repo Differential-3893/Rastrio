@@ -718,7 +718,10 @@ def verify_pe(executable: Path, expected_version: str) -> dict[str, object]:
     except ImportError as exc:
         raise ValueError("pefile is required to inspect the Windows executable") from exc
 
-    pe = pefile.PE(str(executable), fast_load=False)
+    # Parse the resource directory exactly once below.  With fast_load=False,
+    # pefile performs a full load here and appends the same version records
+    # again when parse_data_directories() is called explicitly.
+    pe = pefile.PE(str(executable), fast_load=True)
     try:
         if pe.FILE_HEADER.Machine != EXPECTED_MACHINE:
             raise ValueError(f"Rastrio.exe is not AMD64: {pe.FILE_HEADER.Machine:#x}")
