@@ -742,6 +742,36 @@ def test_windows_workflow_builds_without_release_permissions() -> None:
     assert "softprops/action-gh-release" not in workflow
 
 
+def test_windows_smoke_job_installs_icon_tooling_and_fails_fast() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "windows-ci.yml").read_text(
+        encoding="utf-8"
+    )
+    smoke_job = workflow.split("  smoke:\n", 1)[1]
+    install_step = smoke_job.split(
+        "- name: Install the pinned smoke-test verifiers", 1
+    )[1].split("- name: Download the Windows candidate", 1)[0]
+    assert "shell: pwsh" in install_step
+    assert "--only-binary=:all:" in install_step
+    assert "Pillow==12.2.0" in install_step
+    assert "pefile==2024.8.26" in install_step
+
+    verification_step = smoke_job.split(
+        "- name: Verify checksum and rerun the extracted executable", 1
+    )[1].split("- name: Upload the independent smoke report", 1)[0]
+    error_preference = '$ErrorActionPreference = "Stop"'
+    native_error_preference = "$PSNativeCommandUseErrorActionPreference = $true"
+    first_native_command = "python scripts/make_ico.py"
+    assert "shell: pwsh" in verification_step
+    assert verification_step.count(error_preference) == 1
+    assert verification_step.count(native_error_preference) == 1
+    assert verification_step.index(error_preference) < verification_step.index(
+        first_native_command
+    )
+    assert verification_step.index(native_error_preference) < verification_step.index(
+        first_native_command
+    )
+
+
 def test_build_script_uses_fresh_extraction_report_contract() -> None:
     script = (ROOT / "build_windows.ps1").read_text(encoding="utf-8")
     assert "Rastrio-$Version-Windows-x64.zip" in script

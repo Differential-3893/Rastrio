@@ -190,9 +190,13 @@ jobs:
           python-version: 3.14.6
           architecture: x64
 
-      - name: Install the pinned PE verifier
+      - name: Install the pinned smoke-test verifiers
+        shell: pwsh
         run: |
-          python -m pip install --only-binary=:all: pefile==2024.8.26
+          python -m pip install `
+            --only-binary=:all: `
+            Pillow==12.2.0 `
+            pefile==2024.8.26
 
       - name: Download the Windows candidate
         uses: actions/download-artifact@v8
@@ -203,6 +207,8 @@ jobs:
       - name: Verify checksum and rerun the extracted executable
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           python scripts/make_ico.py `
             assets/Rastrio-artwork-1024.png `
             assets/Rastrio.ico
