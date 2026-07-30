@@ -16,7 +16,15 @@ def _console_print(message: str, *, error: bool = False) -> None:
     """Write to an attached console, if this executable has one."""
     stream = sys.stderr if error else sys.stdout
     if stream is not None:
-        print(message, file=stream)
+        try:
+            print(message, file=stream)
+        except UnicodeEncodeError:
+            encoding = getattr(stream, "encoding", None) or "ascii"
+            safe_message = message.encode(
+                encoding,
+                errors="backslashreplace",
+            ).decode(encoding)
+            print(safe_message, file=stream)
 
 
 def _new_self_test_report() -> dict[str, str]:
