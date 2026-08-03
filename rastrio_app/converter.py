@@ -91,7 +91,10 @@ class ConversionResult:
 
 def _normalize_path(path: str | Path) -> Path:
     try:
-        return Path(path).expanduser().resolve()
+        raw_path = os.fspath(path)
+        if not isinstance(raw_path, str) or "\0" in raw_path:
+            raise ValueError("path must be text without embedded NUL characters")
+        return Path(raw_path).expanduser().resolve()
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         raise ConversionError("The selected file path is invalid.") from exc
 
@@ -292,6 +295,65 @@ def _clear_macos_hidden_flag(path: Path) -> None:
         ) from exc
 
 
+_FILE_ATTRIBUTE_HIDDEN = 0x00000002
+_INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
+
+
+def _windows_file_attributes(path: Path) -> int:
+    """Read Windows attributes without interpreting or changing other bits."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_file_attributes = kernel32.GetFileAttributesW
+    get_file_attributes.argtypes = [ctypes.c_wchar_p]
+    get_file_attributes.restype = ctypes.c_uint32
+    attributes = int(get_file_attributes(str(path)))
+    if attributes == _INVALID_FILE_ATTRIBUTES:
+        error_number = ctypes.get_last_error() or errno.EIO
+        raise OSError(error_number, ctypes.FormatError(error_number), path)
+    return attributes
+
+
+def _clear_windows_hidden_flag(path: Path) -> None:
+    """Remove FILE_ATTRIBUTE_HIDDEN while preserving every other attribute."""
+    if sys.platform != "win32":
+        return
+    try:
+        attributes = _windows_file_attributes(path)
+        if not attributes & _FILE_ATTRIBUTE_HIDDEN:
+            return
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        set_file_attributes = kernel32.SetFileAttributesW
+        set_file_attributes.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32]
+        set_file_attributes.restype = ctypes.c_int
+        if not set_file_attributes(
+            str(path),
+            attributes & ~_FILE_ATTRIBUTE_HIDDEN,
+        ):
+            error_number = ctypes.get_last_error() or errno.EIO
+            raise OSError(error_number, ctypes.FormatError(error_number), path)
+    except OSError as exc:
+        raise ConversionError(
+            "Could not remove the Windows hidden-file attribute from the "
+            "PowerPoint file. Choose a different output folder."
+        ) from exc
+
+
+def _has_hidden_file_attribute(path: Path) -> bool:
+    """Return whether a generated file is hidden by platform file metadata."""
+    if sys.platform == "darwin":
+        return bool(
+            getattr(path.stat(), "st_flags", 0)
+            & getattr(stat, "UF_HIDDEN", 0)
+        )
+    if sys.platform == "win32":
+        return bool(_windows_file_attributes(path) & _FILE_ATTRIBUTE_HIDDEN)
+    return False
+
+
+def _clear_hidden_file_attribute(path: Path) -> None:
+    _clear_macos_hidden_flag(path)
+    _clear_windows_hidden_flag(path)
+
+
 _AT_FDCWD = -2
 _RENAME_EXCL = 0x00000004
 _COPY_BUFFER_SIZE = 1024 * 1024
@@ -369,12 +431,13 @@ def _copy_file_exclusive(
     destination_identity: os.stat_result | None = None
     completed = False
     cloexec = getattr(os, "O_CLOEXEC", 0)
+    binary = getattr(os, "O_BINARY", 0)
     try:
-        source_descriptor = os.open(source, os.O_RDONLY | cloexec)
+        source_descriptor = os.open(source, os.O_RDONLY | cloexec | binary)
         source_mode = stat.S_IMODE(os.fstat(source_descriptor).st_mode)
         destination_descriptor = os.open(
             destination,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | cloexec,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | cloexec | binary,
             source_mode,
         )
         destination_identity = os.fstat(destination_descriptor)
@@ -411,7 +474,12 @@ def _copy_file_exclusive(
 
 
 def _sync_file(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+    descriptor = os.open(
+        path,
+        os.O_WRONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_BINARY", 0),
+    )
     try:
         os.fsync(descriptor)
     finally:
@@ -704,9 +772,10 @@ def convert_pdf_to_pptx(
         # immediately after it returns, before any destination can be changed.
         _check_cancel(cancel_event)
 
-        # Finder can mark the dot-prefixed temporary file with UF_HIDDEN.
-        # rename/replace preserve that inode flag, so clear it before promotion.
-        _clear_macos_hidden_flag(temp_path)
+        # Finder can mark a dot-prefixed temporary file with UF_HIDDEN, and some
+        # Windows locations can attach FILE_ATTRIBUTE_HIDDEN. Promotion keeps
+        # those attributes, so remove only the hidden bit before it happens.
+        _clear_hidden_file_attribute(temp_path)
 
         try:
             _sync_file(temp_path)

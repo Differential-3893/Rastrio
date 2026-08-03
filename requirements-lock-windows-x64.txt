@@ -1,0 +1,28 @@
+# Exact Windows x64 build/test lock for CPython 3.14.6.
+# GitHub Actions downloads every binary wheel except PyMuPDF, builds PyMuPDF
+# from the two hash-pinned source archives, records the final wheelhouse
+# SHA-256 inventory, and installs offline. Refresh pins and gates deliberately.
+Pillow==12.2.0
+PyMuPDF==1.28.0
+PySide6-Essentials==6.11.1
+Pygments==2.20.0
+altgraph==0.17.5
+colorama==0.4.6
+iniconfig==2.3.0
+libclang==18.1.1
+lxml==6.1.1
+packaging==26.2
+pefile==2024.8.26
+pip==26.1.2
+pipcl==12
+pluggy==1.6.0
+pyinstaller==6.21.0
+pyinstaller-hooks-contrib==2026.6
+pytest==9.1.1
+python-pptx==1.0.2
+pywin32-ctypes==0.2.3
+setuptools==82.0.1
+shiboken6==6.11.1
+swig==4.4.1
+typing_extensions==4.15.0
+xlsxwriter==3.2.9

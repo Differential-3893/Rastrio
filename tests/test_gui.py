@@ -9,9 +9,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pymupdf
 import pytest
 from pptx import Presentation
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAccessible, QAccessibleActionInterface, QFileOpenEvent
-from PySide6.QtWidgets import QLabel
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import (
+    QAccessible,
+    QAccessibleActionInterface,
+    QFileOpenEvent,
+    QFont,
+    QIcon,
+)
+from PySide6.QtWidgets import QBoxLayout, QLabel
 
 import rastrio_app.gui as gui_module
 from rastrio_app.gui import (
@@ -19,7 +25,10 @@ from rastrio_app.gui import (
     DropArea,
     MainWindow,
     RastrioApplication,
+    legal_resource_path,
     read_legal_document,
+    resource_path,
+    show_in_folder,
 )
 
 
@@ -30,6 +39,19 @@ def application() -> RastrioApplication:
         assert isinstance(existing, RastrioApplication)
         return existing
     return RastrioApplication(["pytest"])
+
+
+@pytest.fixture
+def captured_critical_messages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, str]]:
+    messages: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        gui_module.QMessageBox,
+        "critical",
+        lambda _parent, title, message: messages.append((title, message)),
+    )
+    return messages
 
 
 def make_pdf(path: Path) -> None:
@@ -53,12 +75,315 @@ def test_rastrio_brand_is_consistent(
     assert window.about_action.text() == "About Rastrio"
     assert window.notices_action.text() == "Open Source Notices…"
     assert window.privacy_action.text() == "Privacy…"
+    assert window.reveal_action.text() == "Show in Folder"
     assert window.about_action.menuRole() == window.about_action.MenuRole.AboutRole
     hero_title = window.findChild(QLabel, "heroTitle")
     assert hero_title is not None
     assert hero_title.text() == "Rastrio"
     window.close()
     application.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("platform_name", "expected_modifier"),
+    [
+        ("darwin", Qt.KeyboardModifier.MetaModifier),
+        ("win32", Qt.KeyboardModifier.ControlModifier),
+        ("linux", Qt.KeyboardModifier.ControlModifier),
+    ],
+)
+def test_conversion_shortcut_uses_platform_primary_modifier(
+    application: RastrioApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    platform_name: str,
+    expected_modifier: Qt.KeyboardModifier,
+) -> None:
+    monkeypatch.setattr(gui_module.sys, "platform", platform_name)
+    window = MainWindow()
+
+    combination = window.convert_action.shortcut()[0]
+    assert combination.keyboardModifiers() == expected_modifier
+    assert combination.key() == Qt.Key.Key_Return
+
+    window.close()
+    application.processEvents()
+
+
+def test_windows_onedir_resources_are_resolved_from_internal_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    distribution = tmp_path / "Rastrio portable"
+    internal = distribution / "_internal"
+    asset = internal / "assets" / "windows-test.png"
+    legal_document = internal / "legal" / "WINDOWS_TEST.md"
+    asset.parent.mkdir(parents=True)
+    legal_document.parent.mkdir(parents=True)
+    asset.write_bytes(b"asset")
+    legal_document.write_text("legal", encoding="utf-8")
+
+    monkeypatch.delattr(gui_module.sys, "_MEIPASS", raising=False)
+    monkeypatch.setattr(gui_module.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(
+        gui_module.sys,
+        "executable",
+        str(distribution / "Rastrio.exe"),
+    )
+    monkeypatch.setattr(gui_module.sys, "platform", "win32")
+
+    assert resource_path("windows-test.png") == asset
+    assert legal_resource_path("WINDOWS_TEST.md") == legal_document
+
+
+@pytest.mark.skipif(
+    gui_module.sys.platform != "win32",
+    reason="Windows Qt icon integration is unavailable",
+)
+def test_windows_application_icon_is_loadable_by_qt(
+    application: RastrioApplication,
+) -> None:
+    assert gui_module.APP_ICON_NAME == "Rastrio.ico"
+    icon_path = resource_path(gui_module.APP_ICON_NAME)
+    assert icon_path.is_file()
+    icon = QIcon(str(icon_path))
+    assert not icon.isNull()
+    assert not icon.pixmap(32, 32).isNull()
+
+
+@pytest.mark.parametrize(
+    ("start_result", "expected"),
+    [
+        (True, True),
+        (False, False),
+        ((True, 1234), True),
+        ((False, 0), False),
+    ],
+)
+def test_show_in_folder_normalizes_qprocess_result_and_preserves_windows_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    start_result: object,
+    expected: bool,
+) -> None:
+    result = tmp_path / "한글 folder, with spaces" / "slides, final.pptx"
+    result.parent.mkdir()
+    result.write_bytes(b"pptx")
+    explorer = tmp_path / "Windows" / "explorer.exe"
+    explorer.parent.mkdir()
+    explorer.write_bytes(b"fixture")
+    calls: list[tuple[str, list[str]]] = []
+
+    class FakeProcess:
+        @staticmethod
+        def startDetached(program: str, arguments: list[str]) -> object:
+            calls.append((program, arguments))
+            return start_result
+
+    monkeypatch.setattr(gui_module.sys, "platform", "win32")
+    monkeypatch.setattr(gui_module, "QProcess", FakeProcess)
+    monkeypatch.setattr(gui_module, "_windows_explorer_path", lambda: explorer)
+
+    assert show_in_folder(result) is expected
+    assert len(calls) == 1
+    program, arguments = calls[0]
+    assert Path(program).resolve() == explorer.resolve()
+    assert len(arguments) == 1
+    selector, selected_path = arguments[0].split(",", 1)
+    assert selector == "/select"
+    assert Path(gui_module.QDir.fromNativeSeparators(selected_path)).resolve() == (
+        result.resolve()
+    )
+
+
+def test_show_in_folder_fails_without_a_trusted_windows_explorer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = tmp_path / "slides.pptx"
+    result.write_bytes(b"pptx")
+    calls: list[bool] = []
+
+    class FakeProcess:
+        @staticmethod
+        def startDetached(_program: str, _arguments: list[str]) -> bool:
+            calls.append(True)
+            return True
+
+    monkeypatch.setattr(gui_module.sys, "platform", "win32")
+    monkeypatch.setattr(gui_module, "QProcess", FakeProcess)
+    monkeypatch.setattr(gui_module, "_windows_explorer_path", lambda: None)
+
+    assert not show_in_folder(result)
+    assert calls == []
+
+
+@pytest.mark.skipif(
+    gui_module.sys.platform != "win32",
+    reason="Windows directory API is unavailable",
+)
+def test_windows_explorer_path_is_absolute_and_exists() -> None:
+    explorer = gui_module._windows_explorer_path()
+
+    assert explorer is not None
+    assert explorer.is_absolute()
+    assert explorer.is_file()
+    assert explorer.name.casefold() == "explorer.exe"
+
+
+def test_show_in_folder_uses_finder_on_macos(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = tmp_path / "slides.pptx"
+    result.write_bytes(b"pptx")
+    calls: list[tuple[str, list[str]]] = []
+
+    class FakeProcess:
+        @staticmethod
+        def startDetached(program: str, arguments: list[str]) -> tuple[bool, int]:
+            calls.append((program, arguments))
+            return True, 99
+
+    monkeypatch.setattr(gui_module.sys, "platform", "darwin")
+    monkeypatch.setattr(gui_module, "QProcess", FakeProcess)
+
+    assert show_in_folder(result)
+    assert len(calls) == 1
+    program, arguments = calls[0]
+    assert program == "/usr/bin/open"
+    assert len(arguments) == 2
+    assert arguments[0] == "-R"
+    assert Path(arguments[1]).resolve() == result.resolve()
+
+
+def test_show_in_folder_opens_parent_on_other_platforms(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = tmp_path / "slides.pptx"
+    result.write_bytes(b"pptx")
+    opened_urls = []
+
+    class FakeDesktopServices:
+        @staticmethod
+        def openUrl(url):  # type: ignore[no-untyped-def]
+            opened_urls.append(url)
+            return True
+
+    monkeypatch.setattr(gui_module.sys, "platform", "linux")
+    monkeypatch.setattr(gui_module, "QDesktopServices", FakeDesktopServices)
+
+    assert show_in_folder(result)
+    assert len(opened_urls) == 1
+    assert opened_urls[0].isLocalFile()
+    assert Path(opened_urls[0].toLocalFile()).resolve() == tmp_path.resolve()
+
+
+@pytest.mark.parametrize("size", [(500, 400), (760, 680)])
+@pytest.mark.parametrize("scheme", [Qt.ColorScheme.Light, Qt.ColorScheme.Dark])
+def test_window_content_remains_accessible_at_supported_sizes(
+    application: RastrioApplication,
+    size: tuple[int, int],
+    scheme: Qt.ColorScheme,
+) -> None:
+    original_font = QFont(application.font())
+    window: MainWindow | None = None
+    try:
+        if size == (500, 400):
+            large_font = QFont(original_font)
+            large_font.setPointSize(17)
+            application.setFont(large_font)
+
+        window = MainWindow()
+        window.apply_color_scheme(scheme)
+        if size == (500, 400):
+            window.quality_combo.setCurrentIndex(window.quality_combo.count() - 1)
+            window.estimate_label.setText(
+                "Estimated first page: 123,456 × 123,456 px"
+            )
+            window.output_edit.setText(
+                str(
+                    Path.home()
+                    / "Presentations with a deliberately long folder name"
+                    / "A deliberately long presentation filename.pptx"
+                )
+            )
+            window.status_label.setText(
+                "Finishing the current page, then preparing the PowerPoint file…"
+            )
+            window.reveal_button.setVisible(True)
+        window.resize(*size)
+        window.show()
+        application.processEvents()
+
+        assert not window.grab().isNull()
+        assert window.scroll_area.frameWidth() == 0
+        assert window.scroll_area.widget().width() <= (
+            window.scroll_area.viewport().width()
+        )
+        assert window.scroll_area.horizontalScrollBar().maximum() == 0
+        if size == (500, 400):
+            assert window.scroll_area.verticalScrollBar().maximum() > 0
+            assert (
+                window.action_layout.direction()
+                == QBoxLayout.Direction.TopToBottom
+            )
+            buttons = (
+                window.reveal_button,
+                window.cancel_button,
+                window.convert_button,
+            )
+        else:
+            assert (
+                window.action_layout.direction()
+                == QBoxLayout.Direction.LeftToRight
+            )
+            buttons = (window.convert_button,)
+        for button in buttons:
+            window.scroll_area.ensureWidgetVisible(button)
+            application.processEvents()
+            viewport = window.scroll_area.viewport()
+            assert button.isVisibleTo(viewport)
+            assert button.width() >= button.minimumSizeHint().width()
+            top_left = button.mapTo(viewport, QPoint(0, 0))
+            assert top_left.x() >= 0
+            assert top_left.x() + button.width() <= viewport.width()
+    finally:
+        if window is not None:
+            window.close()
+        application.setFont(original_font)
+        application.processEvents()
+
+
+def test_action_layout_reflows_with_the_viewport(
+    application: RastrioApplication,
+) -> None:
+    window = MainWindow()
+    window.show()
+    try:
+        window.resize(760, 680)
+        application.processEvents()
+        assert (
+            window.action_layout.direction()
+            == QBoxLayout.Direction.LeftToRight
+        )
+
+        window.resize(500, 400)
+        application.processEvents()
+        assert (
+            window.action_layout.direction()
+            == QBoxLayout.Direction.TopToBottom
+        )
+
+        window.resize(760, 680)
+        application.processEvents()
+        assert (
+            window.action_layout.direction()
+            == QBoxLayout.Direction.LeftToRight
+        )
+    finally:
+        window.close()
+        application.processEvents()
 
 
 def test_legal_documents_are_available_from_source_tree() -> None:
@@ -383,6 +708,40 @@ def test_reveal_controls_clear_a_result_deleted_outside_the_app(
     application.processEvents()
 
 
+@pytest.mark.parametrize(
+    ("opened", "expected_status"),
+    [
+        (True, "Ready"),
+        (False, "Could not open the output folder."),
+    ],
+)
+def test_reveal_result_uses_platform_folder_helper(
+    application: RastrioApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    opened: bool,
+    expected_status: str,
+) -> None:
+    result = tmp_path / "converted.pptx"
+    result.write_bytes(b"pptx")
+    revealed: list[Path] = []
+    monkeypatch.setattr(
+        gui_module,
+        "show_in_folder",
+        lambda path: revealed.append(path) or opened,
+    )
+    window = MainWindow()
+    window.last_result = result
+
+    window.reveal_result()
+
+    assert revealed == [result]
+    assert window.status_label.text() == expected_status
+
+    window.close()
+    application.processEvents()
+
+
 def test_directory_output_is_rejected_before_replace_prompt(
     application: RastrioApplication,
     tmp_path: Path,
@@ -457,6 +816,7 @@ def test_macos_file_open_events_are_buffered_then_delivered(
 def test_gui_conversion_worker_completes(
     application: RastrioApplication,
     tmp_path: Path,
+    captured_critical_messages: list[tuple[str, str]],
 ) -> None:
     source = tmp_path / "slides.pdf"
     destination = tmp_path / "slides.pptx"
@@ -474,6 +834,13 @@ def test_gui_conversion_worker_completes(
         application.processEvents()
         time.sleep(0.01)
 
+    assert not captured_critical_messages, (
+        "Conversion worker reported an error:\n"
+        + "\n\n".join(
+            f"{title}: {message}"
+            for title, message in captured_critical_messages
+        )
+    )
     assert window._thread is None
     assert window.last_result == destination
     assert destination.is_file()
@@ -488,6 +855,7 @@ def test_gui_conversion_worker_completes(
 def test_pdf_open_is_queued_while_conversion_is_running(
     application: RastrioApplication,
     tmp_path: Path,
+    captured_critical_messages: list[tuple[str, str]],
 ) -> None:
     first_source = tmp_path / "first.pdf"
     second_source = tmp_path / "second.pdf"
@@ -507,6 +875,13 @@ def test_pdf_open_is_queued_while_conversion_is_running(
         application.processEvents()
         time.sleep(0.01)
 
+    assert not captured_critical_messages, (
+        "Conversion worker reported an error:\n"
+        + "\n\n".join(
+            f"{title}: {message}"
+            for title, message in captured_critical_messages
+        )
+    )
     assert window._thread is None
     assert first_destination.is_file()
     assert len(Presentation(first_destination).slides) == 3

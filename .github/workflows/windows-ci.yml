@@ -1,0 +1,241 @@
+name: Windows x64 CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-x64-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUTF8: "1"
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  build:
+    name: Build and verify on Windows Server 2022
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Select CPython 3.14.6 x64
+        uses: actions/setup-python@v6
+        with:
+          python-version: 3.14.6
+          architecture: x64
+          cache: pip
+          cache-dependency-path: requirements-lock-windows-x64.txt
+
+      - name: Download and inventory locked binary wheels except PyMuPDF
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path wheelhouse | Out-Null
+          $LockLines = @(Get-Content requirements-lock-windows-x64.txt)
+          $PyMuPDFPins = @(
+            $LockLines | Where-Object {
+              $_ -match '^\s*PyMuPDF==1\.28\.0\s*$'
+            }
+          )
+          if ($PyMuPDFPins.Count -ne 1) {
+            throw "Windows lock must contain exactly one PyMuPDF 1.28.0 pin."
+          }
+          $BinaryLock = Join-Path $env:RUNNER_TEMP "requirements-binary-wheels.txt"
+          $LockLines | Where-Object {
+            $_ -notmatch '^\s*PyMuPDF==1\.28\.0\s*$'
+          } | Set-Content -LiteralPath $BinaryLock -Encoding utf8NoBOM
+          python -m pip download `
+            --only-binary=:all: `
+            --dest wheelhouse `
+            --requirement $BinaryLock
+          if (@(Get-ChildItem wheelhouse -Filter "pymupdf-*.whl").Count -ne 0) {
+            throw "The official PyMuPDF wheel must not enter the Windows wheelhouse."
+          }
+          $BootstrapInventory = Join-Path $env:RUNNER_TEMP "BINARY_WHEELHOUSE_SHA256SUMS.txt"
+          python -I -S scripts/verify_windows_release.py wheelhouse-inventory `
+            wheelhouse `
+            $BinaryLock `
+            $BootstrapInventory
+          python -I -S scripts/verify_windows_release.py wheelhouse-inventory `
+            wheelhouse `
+            $BinaryLock `
+            $BootstrapInventory `
+            --check
+
+      - name: Install pinned PDF source-build prerequisites
+        shell: pwsh
+        run: |
+          python -m pip install `
+            --no-index `
+            --find-links wheelhouse `
+            pip==26.1.2 `
+            setuptools==82.0.1 `
+            libclang==18.1.1 `
+            pipcl==12 `
+            swig==4.4.1
+
+      - name: Build PyMuPDF against the verified MuPDF source
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          python scripts/install_pymupdf_from_source.py `
+            --cache-directory (Join-Path $env:RUNNER_TEMP "pymupdf-sources") `
+            --wheel-directory wheelhouse
+
+      - name: Record and recheck the final wheelhouse
+        shell: pwsh
+        run: |
+          python -I -S scripts/verify_windows_release.py wheelhouse-inventory `
+            wheelhouse `
+            requirements-lock-windows-x64.txt `
+            WINDOWS_WHEELHOUSE_SHA256SUMS.txt
+          python -I -S scripts/verify_windows_release.py wheelhouse-inventory `
+            wheelhouse `
+            requirements-lock-windows-x64.txt `
+            WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
+            --check
+
+      - name: Install only from the recorded final wheelhouse
+        shell: pwsh
+        run: |
+          python -m pip install `
+            --no-index `
+            --find-links wheelhouse `
+            --requirement requirements-lock-windows-x64.txt
+          python -m pip install `
+            --no-index `
+            --find-links wheelhouse `
+            --no-build-isolation `
+            --no-deps `
+            --editable .
+          python scripts/verify_windows_release.py wheelhouse-inventory `
+            wheelhouse `
+            requirements-lock-windows-x64.txt `
+            WINDOWS_WHEELHOUSE_SHA256SUMS.txt `
+            --check `
+            --require-packaging
+          python scripts/verify_windows_release.py check-environment .
+
+      - name: Generate and verify the Windows application icon
+        shell: pwsh
+        run: |
+          python scripts/make_ico.py `
+            assets/Rastrio-artwork-1024.png `
+            assets/Rastrio.ico
+          python scripts/make_ico.py `
+            assets/Rastrio-artwork-1024.png `
+            assets/Rastrio.ico `
+            --check
+
+      - name: Run the complete test suite with live diagnostics
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $Python = (Get-Command python).Source
+          & $Python -u scripts/run_with_timeout.py `
+            --timeout-seconds 600 `
+            --grace-seconds 8 `
+            -- `
+            $Python -u -m pytest `
+            --verbosity=2 `
+            -ra `
+            --tb=long `
+            --capture=no `
+            --durations=25 `
+            --durations-min=1.0 `
+            -o faulthandler_timeout=540
+
+      - name: Build and verify the portable ZIP
+        shell: pwsh
+        run: |
+          ./build_windows.ps1 `
+            -Python (Get-Command python).Source `
+            -OutputDirectory dist/windows `
+            -ProvenanceInventory WINDOWS_WHEELHOUSE_SHA256SUMS.txt
+
+      - name: Upload the verified Windows candidate
+        uses: actions/upload-artifact@v7
+        with:
+          name: Rastrio-Windows-x64-${{ github.sha }}
+          path: |
+            dist/windows/Rastrio-*-Windows-x64.zip
+            dist/windows/SHA256SUMS.txt
+            dist/windows/WINDOWS_WHEELHOUSE_SHA256SUMS.txt
+            dist/windows/windows-verification-report.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  smoke:
+    name: Fresh-extraction smoke test on Windows Server 2025
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out the matching source
+        uses: actions/checkout@v6
+
+      - name: Select CPython 3.14.6 x64
+        uses: actions/setup-python@v6
+        with:
+          python-version: 3.14.6
+          architecture: x64
+
+      - name: Install the pinned smoke-test verifiers
+        shell: pwsh
+        run: |
+          python -m pip install `
+            --only-binary=:all: `
+            Pillow==12.2.0 `
+            pefile==2024.8.26
+
+      - name: Download the Windows candidate
+        uses: actions/download-artifact@v8
+        with:
+          name: Rastrio-Windows-x64-${{ github.sha }}
+          path: dist/windows
+
+      - name: Verify checksum and rerun the extracted executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/make_ico.py `
+            assets/Rastrio-artwork-1024.png `
+            assets/Rastrio.ico
+          python scripts/make_ico.py `
+            assets/Rastrio-artwork-1024.png `
+            assets/Rastrio.ico `
+            --check
+          $Version = (
+            python -c "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])"
+          ).Trim()
+          $Archive = Join-Path $PWD "dist/windows/Rastrio-$Version-Windows-x64.zip"
+          $Expected = (Get-Content "dist/windows/SHA256SUMS.txt" -Raw).Split()[0].ToLowerInvariant()
+          $Actual = (Get-FileHash $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($Actual -ne $Expected) {
+            throw "Downloaded artifact SHA-256 does not match SHA256SUMS.txt."
+          }
+          python scripts/verify_windows_release.py check-archive `
+            . `
+            $Archive `
+            --version $Version `
+            --run-self-test `
+            --report dist/windows/windows-2025-smoke-report.json
+
+      - name: Upload the independent smoke report
+        uses: actions/upload-artifact@v7
+        with:
+          name: Rastrio-Windows-x64-smoke-${{ github.sha }}
+          path: dist/windows/windows-2025-smoke-report.json
+          if-no-files-found: error
+          retention-days: 14

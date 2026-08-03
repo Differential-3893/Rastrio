@@ -37,6 +37,7 @@ import PySide6
 import pymupdf
 import pptx
 from importlib.metadata import version
+from packaging.version import Version
 from pathlib import Path
 import tomllib
 
@@ -57,8 +58,11 @@ if pymupdf.mupdf_location != expected_mupdf_location:
 
 project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
 project_version = project["project"]["version"]
-installed_version = version("rastrio-macos")
-if not (__version__ == project_version == installed_version):
+installed_version = version("rastrio-desktop")
+if (
+    __version__ != project_version
+    or Version(installed_version) != Version(project_version)
+):
     raise SystemExit(
         "Version mismatch: "
         f"package={__version__}, pyproject={project_version}, "

@@ -58,21 +58,30 @@ LEGAL_SUPPORT_FILES = (
 )
 SOURCE_REQUIRED_FILES = frozenset(
     {
+        ".gitattributes",
         ".gitignore",
+        ".github/workflows/windows-ci.yml",
         "CHANGELOG.md",
         "README.md",
+        "Rastrio-Windows.spec",
         "Rastrio.spec",
         "app.py",
         "build_app.sh",
+        "build_windows.ps1",
         "check_env.sh",
         "pyproject.toml",
+        "requirements-lock-windows-x64.txt",
         "requirements-lock.txt",
         "requirements.txt",
         "run_app.sh",
         "setup_env.sh",
+        "patches/mupdf-1.28.0-windows-vs-upgrade-link-path.patch",
+        "patches/pymupdf-1.28.0-windows-vs-upgrade-lib-path.patch",
         "docs/BUILD.md",
         "docs/INSTALL.md",
+        "docs/RELEASE_NOTES_0.4.0-beta.1.md",
         "docs/RELEASING.md",
+        "docs/WINDOWS_BETA_TESTING.md",
         "rastrio_app/__init__.py",
         "rastrio_app/converter.py",
         "rastrio_app/gui.py",
@@ -80,15 +89,23 @@ SOURCE_REQUIRED_FILES = frozenset(
         "scripts/install_pymupdf_from_source.py",
         "scripts/make_app_icon.py",
         "scripts/make_icns.py",
+        "scripts/make_ico.py",
         "scripts/prepare_third_party_sources.py",
         "scripts/publish_release.py",
+        "scripts/run_with_timeout.py",
         "scripts/verify_release.py",
+        "scripts/verify_windows_release.py",
+        "scripts/versioning.py",
+        "tests/test_app.py",
         "tests/test_branding.py",
         "tests/test_converter.py",
         "tests/test_gui.py",
         "tests/test_pymupdf_source_build.py",
+        "tests/test_run_with_timeout.py",
         "tests/test_third_party_sources.py",
+        "tests/test_windows_packaging.py",
         "assets/Rastrio-artwork-1024.png",
+        "assets/Rastrio.exe.manifest",
         *LEGAL_DOCUMENTS,
         *LEGAL_SUPPORT_FILES,
     }
@@ -115,10 +132,23 @@ SOURCE_EXCLUDED_FILES = frozenset(
         ".coverage",
         "assets/Rastrio-1024.png",
         "assets/Rastrio.icns",
+        "assets/Rastrio.ico",
     }
 )
 SOURCE_EXCLUDED_SUFFIXES = frozenset(
-    {".app", ".dylib", ".o", ".pptx", ".pyc", ".pyo", ".so", ".zip"}
+    {
+        ".app",
+        ".dll",
+        ".dylib",
+        ".exe",
+        ".o",
+        ".pptx",
+        ".pyc",
+        ".pyd",
+        ".pyo",
+        ".so",
+        ".zip",
+    }
 )
 SOURCE_EXECUTABLES = frozenset(
     {"build_app.sh", "check_env.sh", "run_app.sh", "setup_env.sh"}
@@ -241,7 +271,7 @@ def create_source_archive(root: Path, destination: Path, version: str) -> None:
 
 def sync_file(path: Path) -> None:
     """Flush a staged release file before its directory entry is published."""
-    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+    descriptor = os.open(path, os.O_RDWR | getattr(os, "O_CLOEXEC", 0))
     try:
         os.fsync(descriptor)
     finally:
@@ -277,6 +307,8 @@ def sync_release_set(directory: Path, version: str) -> None:
 
 def path_xattrs(path: Path) -> set[str]:
     """Return macOS extended-attribute names without following symlinks."""
+    if sys.platform != "darwin":
+        return set()
     libc = ctypes.CDLL(None, use_errno=True)
     libc.listxattr.argtypes = [
         ctypes.c_char_p,
@@ -306,6 +338,8 @@ def path_xattrs(path: Path) -> set[str]:
 
 def remove_xattr(path: Path, attribute: str) -> None:
     """Remove one macOS extended attribute without following symlinks."""
+    if sys.platform != "darwin":
+        return
     libc = ctypes.CDLL(None, use_errno=True)
     libc.removexattr.argtypes = [
         ctypes.c_char_p,
@@ -335,6 +369,10 @@ def tree_paths(root: Path):  # type: ignore[no-untyped-def]
 
 def clear_release_metadata(root: Path) -> None:
     """Remove metadata that can hide or quarantine local release artifacts."""
+    if sys.platform != "darwin":
+        return
+    hidden_flag = getattr(stat, "UF_HIDDEN", 0)
+    change_flags = getattr(os, "chflags", None)
     for path in tree_paths(root):
         attributes = path_xattrs(path)
         for attribute in set(FORBIDDEN_XATTRS) & attributes:
@@ -347,18 +385,22 @@ def clear_release_metadata(root: Path) -> None:
                     errno.ENOTSUP,
                 }:
                     raise
-        if path.is_symlink() or not hasattr(stat, "UF_HIDDEN"):
+        if path.is_symlink() or not hidden_flag or change_flags is None:
             continue
         details = path.stat(follow_symlinks=False)
-        if details.st_flags & stat.UF_HIDDEN:
-            os.chflags(
+        current_flags = getattr(details, "st_flags", 0)
+        if current_flags & hidden_flag:
+            change_flags(
                 path,
-                details.st_flags & ~stat.UF_HIDDEN,
+                current_flags & ~hidden_flag,
                 follow_symlinks=False,
             )
 
 
 def metadata_problems(root: Path) -> list[str]:
+    if sys.platform != "darwin":
+        return []
+    hidden_flag = getattr(stat, "UF_HIDDEN", 0)
     problems: list[str] = []
     for path in tree_paths(root):
         relative = "." if path == root else str(path.relative_to(root))
@@ -366,9 +408,14 @@ def metadata_problems(root: Path) -> list[str]:
         for attribute in FORBIDDEN_XATTRS:
             if attribute in attributes:
                 problems.append(f"{relative}: {attribute}")
-        if path.is_symlink() or not hasattr(stat, "UF_HIDDEN"):
+        if path.is_symlink() or not hidden_flag:
             continue
-        if path.stat(follow_symlinks=False).st_flags & stat.UF_HIDDEN:
+        current_flags = getattr(
+            path.stat(follow_symlinks=False),
+            "st_flags",
+            0,
+        )
+        if current_flags & hidden_flag:
             problems.append(f"{relative}: UF_HIDDEN")
     return problems
 

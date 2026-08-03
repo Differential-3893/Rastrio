@@ -12,6 +12,7 @@ __pycache__/
 *.py[cod]
 assets/Rastrio-1024.png
 assets/Rastrio.icns
+assets/Rastrio.ico
 build/
 dist/
 .dist-publish-*/

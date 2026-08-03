@@ -1,0 +1,22 @@
+--- a/setup.py
++++ b/setup.py
+@@ -886,9 +886,10 @@
+ def _windows_lib_directory(mupdf_local, build_type):
+     wc = pipcl.wdev.WindowsCpu()
+-    ret = f'{mupdf_local}/platform/win32/{wc.windows_subdir}'
++    infix = 'win32-vs-upgrade' if os.environ.get('PYMUPDF_SETUP_MUPDF_VS_UPGRADE') == '1' else 'win32'
++    ret = f'{mupdf_local}/platform/{infix}/{wc.windows_subdir}'
+     if build_type == 'release':
+         ret += 'Release/'
+     elif build_type == 'debug':
+         ret += 'Debug/'
+     else:
+         assert 0, f'Unrecognised {build_type=}.'
+@@ -1398,6 +1399,7 @@
+     p = pipcl.Package(
+             name,
+             version,
++            root = os.path.realpath(g_root),
+             summary = summary,
+             description = readme,
+             description_content_type = 'text/markdown',

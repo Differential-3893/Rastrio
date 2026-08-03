@@ -29,12 +29,25 @@ from scripts.make_app_icon import (
     validate_icon_master,
 )
 from scripts.make_icns import icon_images, make_icns, validate_icns
+from scripts.versioning import mac_bundle_versions
 
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST_VERSION = __version__
 BINARY_ARCHIVE_NAME = publish_release.binary_archive_name(TEST_VERSION)
 SOURCE_ARCHIVE_NAME = publish_release.source_archive_name(TEST_VERSION)
+MACOS_ATOMIC_PUBLICATION_ONLY = pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="renameatx_np atomic directory swaps are macOS-only",
+)
+MACOS_GENERATED_ICON_ONLY = pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="generated Dock PNG and ICNS artifacts are macOS build inputs",
+)
+MACOS_FILE_METADATA_ONLY = pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="Finder flags and Apple extended attributes are macOS-only",
+)
 
 
 def make_release_set(
@@ -66,12 +79,24 @@ def test_release_version_is_consistent() -> None:
     project = tomllib.loads(
         (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
-    assert project["project"]["version"] == "0.3.1"
+    assert project["project"]["name"] == "rastrio-desktop"
+    assert project["project"]["version"] == "0.4.0-beta.1"
     assert __version__ == project["project"]["version"]
+    assert "Operating System :: Microsoft :: Windows" in project["project"]["classifiers"]
+    assert "Operating System :: MacOS :: MacOS X" in project["project"]["classifiers"]
+
+    check_source = (ROOT / "check_env.sh").read_text(encoding="utf-8")
+    verify_source = (ROOT / "scripts" / "verify_release.py").read_text(
+        encoding="utf-8"
+    )
+    for source in (check_source, verify_source):
+        assert 'version("rastrio-desktop")' in source
+        assert 'version("rastrio-macos")' not in source
 
     spec_source = (ROOT / "Rastrio.spec").read_text(encoding="utf-8")
-    assert "version=project_version" in spec_source
-    assert '"CFBundleVersion": project_version' in spec_source
+    assert "version=mac_short_version" in spec_source
+    assert '"CFBundleShortVersionString": mac_short_version' in spec_source
+    assert '"CFBundleVersion": mac_build_version' in spec_source
     assert '"CFBundleName": "Rastrio"' in spec_source
     assert '"CFBundleDisplayName": "Rastrio"' in spec_source
     assert 'bundle_identifier="com.sangwonlee.rastrio"' in spec_source
@@ -157,6 +182,70 @@ def test_canonical_checks_cover_runtime_architecture_and_packaged_gui() -> None:
     assert "local ad-hoc (not notarized for external distribution)" in build_source
     assert "timeout=120" in verify_source
     assert "timeout=600" in publish_source
+    assert 'scripts/versioning.py" "$EXPECTED_VERSION"' in build_source
+    assert '"$version" != "$EXPECTED_MAC_SHORT_VERSION"' in build_source
+    assert '"$build_version" != "$EXPECTED_MAC_BUILD_VERSION"' in build_source
+
+
+@pytest.mark.parametrize(
+    ("raw_version", "short_version", "build_version"),
+    (
+        ("0.4.0-beta.1", "0.4.0", "0.4.201"),
+        ("2.5.7-alpha.3", "2.5.7", "2.5.7103"),
+        ("2.5.7-beta.9", "2.5.7", "2.5.7209"),
+        ("2.5.7-rc.4", "2.5.7", "2.5.7304"),
+        ("2.5.7", "2.5.7", "2.5.7900"),
+    ),
+)
+def test_macos_bundle_version_mapping(
+    raw_version: str,
+    short_version: str,
+    build_version: str,
+) -> None:
+    assert mac_bundle_versions(raw_version) == (short_version, build_version)
+
+
+@pytest.mark.parametrize(
+    "raw_version",
+    (
+        "0.4",
+        "0.4.0b1",
+        "0.4.0-preview.1",
+        "0.4.0-beta.0",
+        "0.4.0-beta.100",
+        "00.4.0",
+    ),
+)
+def test_macos_bundle_version_mapping_rejects_unsupported_versions(
+    raw_version: str,
+) -> None:
+    with pytest.raises(ValueError):
+        mac_bundle_versions(raw_version)
+
+
+def test_macos_plist_uses_apple_numeric_versions(tmp_path: Path) -> None:
+    app = tmp_path / "Rastrio.app"
+    info_plist = app / "Contents" / "Info.plist"
+    info_plist.parent.mkdir(parents=True)
+    values = {
+        "CFBundleIdentifier": "com.sangwonlee.rastrio",
+        "CFBundleName": "Rastrio",
+        "CFBundleDisplayName": "Rastrio",
+        "CFBundleShortVersionString": "0.4.0",
+        "CFBundleVersion": "0.4.201",
+        "LSMinimumSystemVersion": "26.0",
+        "CFBundleIconFile": "Rastrio.icns",
+        "CFBundleExecutable": "Rastrio",
+    }
+    with info_plist.open("wb") as stream:
+        plistlib.dump(values, stream)
+
+    release_verifier.verify_plist(app, "0.4.0-beta.1")
+    values["CFBundleVersion"] = "0.4.0-beta.1"
+    with info_plist.open("wb") as stream:
+        plistlib.dump(values, stream)
+    with pytest.raises(ValueError, match="CFBundleVersion"):
+        release_verifier.verify_plist(app, "0.4.0-beta.1")
 
 
 def test_dependency_lock_covers_all_declared_build_and_project_requirements() -> None:
@@ -208,6 +297,59 @@ def test_release_set_requires_both_versioned_archives_and_checksums(
         publish_release.verify_release_set(release, TEST_VERSION)
 
 
+def test_release_metadata_checks_are_safe_noops_outside_macos(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = tmp_path / "release"
+    make_release_set(release, b"binary", b"source")
+
+    def reject_libc_access(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("non-macOS metadata checks must not load macOS libc")
+
+    def reject_tree_traversal(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("non-macOS metadata checks must not walk the tree")
+
+    def reject_stat_access(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("non-macOS metadata checks must not stat paths")
+
+    monkeypatch.setattr(publish_release.sys, "platform", "win32")
+    monkeypatch.setattr(publish_release.ctypes, "CDLL", reject_libc_access)
+    monkeypatch.setattr(
+        publish_release,
+        "tree_paths",
+        reject_tree_traversal,
+    )
+
+    with monkeypatch.context() as access_guard:
+        access_guard.setattr(Path, "stat", reject_stat_access)
+        assert publish_release.path_xattrs(release) == set()
+        publish_release.remove_xattr(release, "com.apple.quarantine")
+        publish_release.clear_release_metadata(release)
+        assert publish_release.metadata_problems(release) == []
+    publish_release.verify_release_set(release, TEST_VERSION)
+
+
+def test_sync_file_uses_a_writable_descriptor_for_portable_fsync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "release.zip"
+    target.write_bytes(b"release")
+    original_open = publish_release.os.open
+    observed_flags: list[int] = []
+
+    def tracked_open(path, flags, *args):  # type: ignore[no-untyped-def]
+        observed_flags.append(flags)
+        return original_open(path, flags, *args)
+
+    monkeypatch.setattr(publish_release.os, "open", tracked_open)
+    publish_release.sync_file(target)
+
+    assert len(observed_flags) == 1
+    assert observed_flags[0] & os.O_RDWR == os.O_RDWR
+
+
 def test_source_archive_is_deterministic_complete_and_excludes_build_outputs(
     tmp_path: Path,
 ) -> None:
@@ -222,6 +364,10 @@ def test_source_archive_is_deterministic_complete_and_excludes_build_outputs(
         source / "rastrio_app" / ".DS_Store",
         source / "assets" / "Rastrio-1024.png",
         source / "assets" / "Rastrio.icns",
+        source / "assets" / "Rastrio.ico",
+        source / "scratch" / "old.exe",
+        source / "scratch" / "old.dll",
+        source / "scratch" / "old.pyd",
     )
     for path in excluded:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -248,6 +394,55 @@ def test_source_archive_is_deterministic_complete_and_excludes_build_outputs(
         TEST_VERSION,
         tmp_path / "source-verify",
     )
+
+
+def test_windows_beta_distribution_contract_is_in_source_and_documented() -> None:
+    windows_required = {
+        ".github/workflows/windows-ci.yml",
+        "Rastrio-Windows.spec",
+        "assets/Rastrio.exe.manifest",
+        "build_windows.ps1",
+        "docs/WINDOWS_BETA_TESTING.md",
+        "requirements-lock-windows-x64.txt",
+        "scripts/make_ico.py",
+        "scripts/run_with_timeout.py",
+        "scripts/verify_windows_release.py",
+        "tests/test_run_with_timeout.py",
+        "tests/test_windows_packaging.py",
+    }
+    assert windows_required <= publish_release.SOURCE_REQUIRED_FILES
+
+    documents = {
+        path: (ROOT / path).read_text(encoding="utf-8")
+        for path in (
+            "README.md",
+            "SOURCE_OFFER.md",
+            "THIRD_PARTY_NOTICES.md",
+            "docs/BUILD.md",
+            "docs/INSTALL.md",
+            "docs/RELEASING.md",
+            "docs/WINDOWS_BETA_TESTING.md",
+            "legal/LGPL_RELINKING.md",
+        )
+    }
+    combined = "\n".join(documents.values())
+    assert "Rastrio-VERSION-Windows-x64.zip" in combined
+    assert "Get-FileHash" in combined
+    assert "Windows protected your PC" in combined
+    assert "qwindows.dll" in combined
+    assert "portable" in combined.lower()
+    assert "Windows ARM64 is not" in combined
+    assert "Do not disable" in combined
+    assert "Defender" in documents["docs/WINDOWS_BETA_TESTING.md"]
+    assert "OneDrive" in documents["docs/WINDOWS_BETA_TESTING.md"]
+    assert "v0.4.0-beta.1" in documents["docs/RELEASING.md"]
+    assert "Rastrio-0.4.0-beta.1-Windows-x64.zip" in combined
+    assert "Rastrio-0.4.0-beta.1-source.zip" in combined
+    assert "Rastrio-0.4.0-beta.1-third-party-source.zip" in combined
+    assert documents["docs/RELEASING.md"].count("0.4.0b1") == 1
+    for path, document in documents.items():
+        if path != "docs/RELEASING.md":
+            assert "0.4.0b1" not in document
 
 
 def test_legal_resources_must_match_the_release_sources(tmp_path: Path) -> None:
@@ -306,6 +501,7 @@ def test_final_verifier_rejects_a_coherently_replaced_release_pair(
         )
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_replaces_the_whole_dist_directory(
     tmp_path: Path,
 ) -> None:
@@ -322,6 +518,7 @@ def test_atomic_publication_replaces_the_whole_dist_directory(
     assert not list(tmp_path.glob(".dist-publish-*"))
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_syncs_files_and_directory_entries(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -367,6 +564,7 @@ def test_atomic_publication_failure_before_swap_preserves_previous_dist(
     assert not list(tmp_path.glob(".dist-publish-*"))
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_rolls_back_a_post_swap_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -394,6 +592,7 @@ def test_atomic_publication_rolls_back_a_post_swap_failure(
     assert not list(tmp_path.glob(".dist-publish-*"))
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_rolls_back_a_failed_post_publish_verifier(
     tmp_path: Path,
 ) -> None:
@@ -419,6 +618,7 @@ def test_atomic_publication_rolls_back_a_failed_post_publish_verifier(
     assert not list(tmp_path.glob(".dist-publish-*"))
 
 
+@MACOS_ATOMIC_PUBLICATION_ONLY
 def test_atomic_publication_preserves_previous_dist_if_rollback_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -458,11 +658,10 @@ def test_atomic_publication_preserves_previous_dist_if_rollback_fails(
     assert (destination / BINARY_ARCHIVE_NAME).read_bytes() == b"new archive"
 
 
+@MACOS_FILE_METADATA_ONLY
 def test_release_metadata_cleanup_removes_quarantine_and_hidden_flag(
     tmp_path: Path,
 ) -> None:
-    if not hasattr(stat, "UF_HIDDEN"):
-        pytest.skip("macOS file flags are unavailable")
     release = tmp_path / "release"
     make_release_set(release, b"archive")
     archive = release / BINARY_ARCHIVE_NAME
@@ -506,6 +705,7 @@ def test_brand_artwork_is_opaque_full_bleed_1024_png() -> None:
         assert rgba.getchannel("A").getextrema() == (255, 255)
 
 
+@MACOS_GENERATED_ICON_ONLY
 def test_dock_icon_master_uses_the_calibrated_macos_squircle() -> None:
     master_path = resource_path(APP_ICON_NAME)
     assert master_path == ROOT / "assets" / APP_ICON_NAME
@@ -515,6 +715,7 @@ def test_dock_icon_master_uses_the_calibrated_macos_squircle() -> None:
         assert shape_bbox(image) == EXPECTED_SHAPE_BBOX
 
 
+@MACOS_GENERATED_ICON_ONLY
 def test_dock_icon_master_is_generated_deterministically() -> None:
     artwork = load_artwork(ROOT / "assets" / BRAND_ARTWORK_NAME)
     first = png_bytes(make_icon_master(artwork))
@@ -523,6 +724,7 @@ def test_dock_icon_master_is_generated_deterministically() -> None:
     assert first == (ROOT / "assets" / APP_ICON_NAME).read_bytes()
 
 
+@MACOS_GENERATED_ICON_ONLY
 def test_icns_generation_is_deterministic() -> None:
     master = ROOT / "assets" / APP_ICON_NAME
     images = icon_images(master)

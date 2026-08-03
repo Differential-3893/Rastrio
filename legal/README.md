@@ -1,9 +1,11 @@
 # Bundled license texts
 
-This directory contains license texts copied from the exact Rastrio 0.3.1 build
-environment. They accompany the binary app in
-`Rastrio.app/Contents/Resources/legal/licenses/` and are also included in the
-matching source archive.
+This directory contains license texts collected for the exact pinned Rastrio
+0.4.0-beta.1 build inputs. After the applicable bundle inventory confirms
+them, they accompany the macOS binary in
+`Rastrio.app/Contents/Resources/legal/licenses/`, accompany the Windows
+portable directory under its bundled `legal/licenses/` resources, and are
+also included in the matching source archive.
 
 The files cover Rastrio's AGPL license and the principal runtimes, Python
 packages, and native libraries identified in `THIRD_PARTY_NOTICES.md`. A
@@ -18,8 +20,10 @@ LGPL-3.0-only option, so both `LGPL-3.0.txt` and the incorporated
 `THIRD_PARTY_SOURCE.md` identifies the exact corresponding-source archives for
 the AGPL- and LGPL-covered runtime components. `LGPL_RELINKING.md` documents
 how recipients can replace those dynamically linked components or rebuild the
-app against modified versions without a paid Apple signing identity.
+app against modified versions on macOS or Windows without a paid signing
+identity.
 
-When dependencies or the Homebrew Python runtime change, regenerate and review
-this directory together with `THIRD_PARTY_NOTICES.md` before distributing a
-new binary.
+When dependencies, a platform Python runtime, or the final Windows DLL
+inventory changes, regenerate and review this directory together with
+`THIRD_PARTY_NOTICES.md` before distributing a new binary. A Windows self-test
+does not replace the required final `.exe`/`.dll`/`.pyd` inventory review.

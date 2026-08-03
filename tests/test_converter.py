@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import gc
 import os
 import stat
@@ -572,7 +573,8 @@ def test_saved_package_and_destination_directory_are_synced(
     )
 
     assert "file" in synced_kinds
-    assert "directory" in synced_kinds
+    if os.name != "nt":
+        assert "directory" in synced_kinds
     assert len(Presentation(destination).slides) == 1
 
 
@@ -814,6 +816,77 @@ def test_final_output_clears_hidden_temp_flag(
 
     assert not destination.stat().st_flags & stat.UF_HIDDEN
     assert len(Presentation(destination).slides) == 1
+
+
+def test_raw_exclusive_copy_opens_both_files_in_binary_mode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "binary-source.pptx"
+    destination = tmp_path / "binary-destination.pptx"
+    source.write_bytes(b"PK\\r\\n\x1a\x00binary-payload")
+    real_open = converter.os.open
+    native_binary_flag = getattr(converter.os, "O_BINARY", 0)
+    binary_flag = native_binary_flag or (1 << 29)
+    observed_flags: list[int] = []
+
+    def recording_open(  # type: ignore[no-untyped-def]
+        path,
+        flags,
+        mode=0o777,
+        *,
+        dir_fd=None,
+    ):
+        observed_flags.append(flags)
+        native_flags = flags if native_binary_flag else flags & ~binary_flag
+        if dir_fd is None:
+            return real_open(path, native_flags, mode)
+        return real_open(path, native_flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(converter.os, "O_BINARY", binary_flag, raising=False)
+    monkeypatch.setattr(converter.os, "open", recording_open)
+
+    converter._copy_file_exclusive(source, destination, None)
+    converter._sync_file(destination)
+
+    assert destination.read_bytes() == source.read_bytes()
+    assert len(observed_flags) >= 3
+    assert all(flags & binary_flag for flags in observed_flags[:3])
+    access_mode_mask = os.O_WRONLY | os.O_RDWR
+    assert observed_flags[2] & access_mode_mask == os.O_WRONLY
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Windows file attributes are unavailable",
+)
+def test_windows_hidden_flag_is_cleared_without_changing_other_attributes(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "attribute-test.pptx"
+    output.write_bytes(b"test")
+    not_content_indexed = 0x00002000
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_file_attributes = kernel32.GetFileAttributesW
+    get_file_attributes.argtypes = [ctypes.c_wchar_p]
+    get_file_attributes.restype = ctypes.c_uint32
+    set_file_attributes = kernel32.SetFileAttributesW
+    set_file_attributes.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32]
+    set_file_attributes.restype = ctypes.c_int
+
+    initial_attributes = int(get_file_attributes(str(output)))
+    requested_attributes = (
+        initial_attributes
+        | converter._FILE_ATTRIBUTE_HIDDEN
+        | not_content_indexed
+    )
+    assert set_file_attributes(str(output), requested_attributes)
+
+    converter._clear_windows_hidden_flag(output)
+
+    final_attributes = int(get_file_attributes(str(output)))
+    assert not final_attributes & converter._FILE_ATTRIBUTE_HIDDEN
+    assert final_attributes & not_content_indexed
 
 
 def test_rejects_encrypted_pdf(tmp_path: Path) -> None:

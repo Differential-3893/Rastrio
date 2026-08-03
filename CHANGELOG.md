@@ -2,9 +2,30 @@
 
 This file records user-visible and distribution-relevant changes to Rastrio.
 
-## Unreleased
+## 0.4.0-beta.1 - 2026-07-26
 
-No changes yet.
+### Added
+
+- Added the Windows x64 portable beta build, verification, CI, legal inventory,
+  and manual acceptance workflow.
+
+### Changed
+
+- Generalized project metadata and documentation from macOS-only
+  `rastrio-macos` packaging to the multi-platform `rastrio-desktop`
+  distribution while preserving the existing macOS arm64 release path.
+
+### Fixed
+
+- Corrected MuPDF 1.28.0 and PyMuPDF 1.28.0 Windows Visual Studio upgraded-tree
+  path mismatches with exact, hash-verified corresponding-source patches.
+- Canonicalized PyMuPDF's Windows build root before pipcl creates wheel member
+  paths, preventing 8.3 temporary-directory aliases from producing unsafe
+  traversal-shaped archive names.
+- Kept macOS release-metadata cleanup isolated from Windows filesystems, where
+  Python exposes BSD flag constants without `st_flags` support.
+- Reflowed result and conversion actions so the 500 x 400 interface remains
+  accessible with larger Windows display fonts.
 
 ## 0.3.1 - 2026-07-18
 

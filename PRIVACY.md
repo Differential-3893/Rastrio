@@ -1,11 +1,11 @@
 # Rastrio Privacy Notice
 
-Effective date: 2026-07-18
+Effective date: 2026-07-26
 
-Rastrio is a local macOS application. Version 0.3.1 does not collect personal
-information, create user accounts, send analytics or telemetry, upload
-documents, report crashes to a remote service, check for updates, or make
-intentional network requests.
+Rastrio is a local desktop application for macOS and Windows. Version
+0.4.0-beta.1 does not collect personal information, create user accounts, send
+analytics or telemetry, upload documents, report crashes to a remote service,
+check for updates, or make intentional network requests.
 
 ## Files Rastrio accesses
 
@@ -14,7 +14,7 @@ the application:
 
 - the selected PDF presentation;
 - the selected destination path for the generated PowerPoint file; and
-- local macOS temporary and application resources needed to perform the
+- local operating-system temporary and application resources needed to perform the
   conversion and display the interface.
 
 The PDF is opened locally. Each page is rendered to an encoded image in memory
@@ -22,11 +22,13 @@ and inserted into the PowerPoint presentation. Rastrio does not write rendered
 page images to separate temporary PNG files.
 
 When saving, Rastrio creates a dot-prefixed temporary `.pptx` file in the
-chosen output directory. On success, that file is atomically promoted or
-copied to the chosen final filename and the temporary file is removed. Rastrio
-also attempts to remove the temporary file after cancellation or failure. A
-system or storage failure may prevent cleanup; in that case, a dot-prefixed
-temporary `.pptx` can remain in the selected output directory.
+chosen output directory. On success, that file is promoted or copied to the
+chosen final filename and the temporary file is removed. Rastrio also attempts
+to remove the temporary file after cancellation or failure. A system or
+storage failure may prevent cleanup; in that case, the temporary `.pptx` can
+remain in the selected output directory. A leading dot is normally hidden by
+Finder on macOS but is not a Windows hidden-file attribute, so the temporary
+file may be visible briefly in Windows Explorer.
 
 ## Data collection and retention
 
@@ -34,12 +36,13 @@ Rastrio does not maintain a user database, retain document contents, or store a
 history of selected file paths. It does not write application analytics or
 conversion logs. The generated `.pptx` and any source PDF remain under the
 user's control in the local filesystem or in any user-selected local,
-FileProvider, removable, or network-backed folder.
+cloud-synchronized, removable, or network-backed folder.
 
-macOS, a FileProvider service, cloud-synced folders, backup software, or a
-network filesystem selected by the user may independently copy, synchronize,
-index, or retain files. Those services are outside Rastrio and are governed by
-their own privacy terms.
+macOS or Windows, Gatekeeper or Microsoft Defender, a FileProvider or OneDrive
+service, cloud-synced folders, backup software, or a network filesystem
+selected by the user may independently scan, copy, synchronize, index, or
+retain files. Those services are outside Rastrio and are governed by their own
+security or privacy terms.
 
 ## Third-party software
 
