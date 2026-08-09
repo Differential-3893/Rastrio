@@ -5,10 +5,14 @@ tools are not required.
 
 ## Choose the correct archive
 
-- `Rastrio-VERSION-macOS-arm64.zip`: macOS 26 or later on Apple Silicon
-- `Rastrio-VERSION-Windows-x64.zip`: Windows 10 1809 or later, or Windows 11,
-  on an x64 processor
+[Rastrio 0.4.0-beta.1](https://github.com/Differential-3893/Rastrio/releases/tag/v0.4.0-beta.1)
+provides both verified platform archives from the same tagged source:
 
+- `Rastrio-0.4.0-beta.1-macOS-arm64.zip`: macOS 26 or later on Apple Silicon
+- `Rastrio-0.4.0-beta.1-Windows-x64.zip`: Windows 10 1809 or later, or
+  Windows 11 on an x64 processor
+
+Download exactly one platform archive and `SHA256SUMS.txt` from that release.
 Only use an archive that is actually attached to the selected GitHub Release.
 Native Windows ARM64 is not currently supported. Windows 11 on ARM may emulate
 the x64 build, but that configuration is not ARM64-native or part of the normal
@@ -21,7 +25,8 @@ to open or edit the finished `.pptx`.
 Each public binary release also provides:
 
 - `Rastrio-VERSION-source.zip` — corresponding Rastrio source
-- `SHA256SUMS.txt` — SHA-256 hashes for project-generated binary and source ZIPs
+- `SHA256SUMS.txt` — SHA-256 hashes for all attached platform binary ZIPs and
+  the project source ZIP
 - `Rastrio-VERSION-third-party-source.zip` — exact AGPL/LGPL-covered sources
 - `THIRD_PARTY_SOURCE_SHA256SUMS.txt` — checksum for that source bundle
 

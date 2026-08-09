@@ -396,7 +396,7 @@ def test_source_archive_is_deterministic_complete_and_excludes_build_outputs(
     )
 
 
-def test_windows_beta_distribution_contract_is_in_source_and_documented() -> None:
+def test_combined_beta_distribution_contract_is_in_source_and_documented() -> None:
     windows_required = {
         ".github/workflows/windows-ci.yml",
         "Rastrio-Windows.spec",
@@ -420,6 +420,7 @@ def test_windows_beta_distribution_contract_is_in_source_and_documented() -> Non
             "THIRD_PARTY_NOTICES.md",
             "docs/BUILD.md",
             "docs/INSTALL.md",
+            "docs/RELEASE_NOTES_0.4.0-beta.1.md",
             "docs/RELEASING.md",
             "docs/WINDOWS_BETA_TESTING.md",
             "legal/LGPL_RELINKING.md",
@@ -436,9 +437,47 @@ def test_windows_beta_distribution_contract_is_in_source_and_documented() -> Non
     assert "Defender" in documents["docs/WINDOWS_BETA_TESTING.md"]
     assert "OneDrive" in documents["docs/WINDOWS_BETA_TESTING.md"]
     assert "v0.4.0-beta.1" in documents["docs/RELEASING.md"]
+    assert "Rastrio-0.4.0-beta.1-macOS-arm64.zip" in combined
     assert "Rastrio-0.4.0-beta.1-Windows-x64.zip" in combined
     assert "Rastrio-0.4.0-beta.1-source.zip" in combined
     assert "Rastrio-0.4.0-beta.1-third-party-source.zip" in combined
+    release_notes = documents["docs/RELEASE_NOTES_0.4.0-beta.1.md"]
+    assert "Rastrio-0.4.0-beta.1-macOS-arm64.zip" in release_notes
+    assert "Rastrio-0.4.0-beta.1-Windows-x64.zip" in release_notes
+    assert "0.3.1" not in release_notes
+
+    exact_release_url = (
+        "https://github.com/Differential-3893/Rastrio/releases/tag/"
+        "v0.4.0-beta.1"
+    )
+    for path in ("README.md", "docs/INSTALL.md"):
+        document = documents[path]
+        assert exact_release_url in document
+        assert "Rastrio-0.4.0-beta.1-macOS-arm64.zip" in document
+        assert "Rastrio-0.4.0-beta.1-Windows-x64.zip" in document
+
+    releasing = documents["docs/RELEASING.md"]
+    assert "six release assets" in releasing
+    assert "four checksum results" in releasing
+    assert "--prerelease" in releasing
+    assert "--latest=false" in releasing
+    for asset_name in (
+        "Rastrio-VERSION-macOS-arm64.zip",
+        "Rastrio-VERSION-Windows-x64.zip",
+        "Rastrio-VERSION-source.zip",
+        "SHA256SUMS.txt",
+        "Rastrio-VERSION-third-party-source.zip",
+        "THIRD_PARTY_SOURCE_SHA256SUMS.txt",
+    ):
+        assert asset_name in releasing
+    for stale_phrase in (
+        "five release assets",
+        "all three checksum results",
+        "Windows-only prerelease",
+        "later combined stable release",
+        "established macOS-only release",
+    ):
+        assert stale_phrase not in combined
     assert documents["docs/RELEASING.md"].count("0.4.0b1") == 1
     for path, document in documents.items():
         if path != "docs/RELEASING.md":

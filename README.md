@@ -8,16 +8,18 @@ created them.
 
 ## Download and install
 
-Use only the platform archive attached to an official GitHub Release, and
-download `SHA256SUMS.txt` from the same release. Source support for a platform
-does not by itself mean that a verified binary for that platform has been
+The current cross-platform prerelease is
+[Rastrio 0.4.0-beta.1](https://github.com/Differential-3893/Rastrio/releases/tag/v0.4.0-beta.1).
+It provides both platform archives from the same tagged source:
+
+- `Rastrio-0.4.0-beta.1-macOS-arm64.zip` — macOS 26 or later on Apple Silicon
+- `Rastrio-0.4.0-beta.1-Windows-x64.zip` — Windows 10 1809 or later, or
+  Windows 11 on an x64 processor
+
+Download exactly one platform archive and `SHA256SUMS.txt` from that release.
+Use only an archive actually attached to an official GitHub Release; source
+support for a platform does not by itself mean that a verified binary has been
 published.
-
-Published archives use these names:
-
-- `Rastrio-VERSION-macOS-arm64.zip` — macOS 26 or later on Apple Silicon
-- `Rastrio-VERSION-Windows-x64.zip` — Windows 10 1809 or later, or Windows 11,
-  on an x64 processor
 
 The Windows archive is a portable folder rather than an installer. Extract the
 whole folder before starting `Rastrio.exe`; do not run the executable from

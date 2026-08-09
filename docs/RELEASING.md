@@ -137,20 +137,18 @@ An unexpected binary, a missing legal resource, an unaccounted native
 dependency, an architecture mismatch, or a failing checksum blocks release
 even when conversion tests pass.
 
-For a Windows-only prerelease, create the project source ZIP from that same
-clean commit with the platform-neutral source publisher and regenerate a
-checksum manifest covering both the Windows binary and project source ZIP. For
-a later combined stable release, collect the verified macOS and Windows
-binaries plus one source ZIP and generate a new unified `SHA256SUMS.txt`
-covering all three archives. Never concatenate two independently generated
-checksum files or retain a manifest that omits an attached project-generated
-binary.
+For a combined prerelease, collect the verified macOS and Windows binaries plus
+one project source ZIP made from the same clean tagged tree. Generate a new
+unified `SHA256SUMS.txt` covering exactly those three archives. Never
+concatenate the independently generated platform checksum files or retain a
+manifest that omits an attached project-generated binary.
 
 ### Third-party source gate for a public binary
 
-The three project-generated files above cover Rastrio's own source and notices,
-but they do not by themselves supply every upstream corresponding-source item
-described in `SOURCE_OFFER.md`. Before making the binary release public:
+The two platform binaries, project source ZIP, and unified checksum manifest
+cover Rastrio's own source and notices, but they do not by themselves supply
+every upstream corresponding-source item described in `SOURCE_OFFER.md`.
+Before making the binary release public:
 
 - preserve and make available the exact PyMuPDF 1.28.0 and MuPDF 1.28.0
   corresponding source and the two applied Windows patches used under AGPLv3;
@@ -221,20 +219,42 @@ build the attached release set.
 
 ## 4. Create the GitHub draft or prerelease
 
-For the established macOS-only release, write and review a curated description,
-then use an authenticated GitHub CLI to create a draft and attach the complete
-five-file release set:
+Collect both verified platform archives in a staging directory outside each
+platform's strict `dist/` directory. Add the project source ZIP, generate one
+unified checksum manifest for both binaries and the source ZIP, then attach the
+complete six release assets with an authenticated GitHub CLI:
 
 ```bash
-gh release create "$TAG" \
-  "dist/Rastrio-${VERSION}-macOS-arm64.zip" \
-  "dist/Rastrio-${VERSION}-source.zip" \
-  "dist/SHA256SUMS.txt" \
+MAC_ARCHIVE="/absolute/path/to/Rastrio-${VERSION}-macOS-arm64.zip"
+WINDOWS_ARCHIVE="/absolute/path/to/Rastrio-${VERSION}-Windows-x64.zip"
+SOURCE_ARCHIVE="/absolute/path/to/Rastrio-${VERSION}-source.zip"
+RELEASE_DIR="$(mktemp -d /private/tmp/Rastrio-release.XXXXXX)"
+
+cp "$MAC_ARCHIVE" "$WINDOWS_ARCHIVE" "$SOURCE_ARCHIVE" \
   "$SUPPORT_DIR/Rastrio-${VERSION}-third-party-source.zip" \
   "$SUPPORT_DIR/THIRD_PARTY_SOURCE_SHA256SUMS.txt" \
+  "$RELEASE_DIR/"
+
+(cd "$RELEASE_DIR" && \
+  shasum -a 256 \
+    "Rastrio-${VERSION}-macOS-arm64.zip" \
+    "Rastrio-${VERSION}-Windows-x64.zip" \
+    "Rastrio-${VERSION}-source.zip" > SHA256SUMS.txt && \
+  shasum -a 256 -c SHA256SUMS.txt && \
+  shasum -a 256 -c THIRD_PARTY_SOURCE_SHA256SUMS.txt)
+
+gh release create "$TAG" \
+  "$RELEASE_DIR/Rastrio-${VERSION}-macOS-arm64.zip" \
+  "$RELEASE_DIR/Rastrio-${VERSION}-Windows-x64.zip" \
+  "$RELEASE_DIR/Rastrio-${VERSION}-source.zip" \
+  "$RELEASE_DIR/SHA256SUMS.txt" \
+  "$RELEASE_DIR/Rastrio-${VERSION}-third-party-source.zip" \
+  "$RELEASE_DIR/THIRD_PARTY_SOURCE_SHA256SUMS.txt" \
   --title "Rastrio ${VERSION}" \
   --notes-file "docs/RELEASE_NOTES_0.4.0-beta.1.md" \
   --verify-tag \
+  --prerelease \
+  --latest=false \
   --draft
 ```
 
@@ -242,34 +262,12 @@ This command uses the current repository configuration and does not require a
 hard-coded repository URL. The same files can instead be attached through the
 repository's Releases page.
 
-### First Windows publication
+### Combined macOS and Windows prerelease
 
-Publish the first externally tested Windows build as a **prerelease**, not as
-`Latest`. Keep it as a draft until all automated gates, the uploaded-download
-checksum check, and one normal Windows desktop acceptance run pass. The
-prerelease asset set must include:
-
-```text
-Rastrio-VERSION-Windows-x64.zip
-Rastrio-VERSION-source.zip
-SHA256SUMS.txt
-Rastrio-VERSION-third-party-source.zip
-THIRD_PARTY_SOURCE_SHA256SUMS.txt
-```
-
-For this candidate, the Windows asset is
-`Rastrio-0.4.0-beta.1-Windows-x64.zip`, and its only top-level extracted
-directory is `Rastrio-0.4.0-beta.1-Windows-x64/`.
-
-Keep `windows-verification-report.json` and
-`WINDOWS_WHEELHOUSE_SHA256SUMS.txt` with the CI evidence; attach them publicly
-only if the release notes explain their purpose. They do not replace either
-source archive.
-
-The release title and notes must label the Windows binary **unsigned beta** and
-the asset filename must say `Windows-x64`. Do not mark it stable or latest
-until `docs/WINDOWS_BETA_TESTING.md` passes. A later combined stable release
-should attach both platform archives and one unified checksum manifest:
+Publish the combined build as a **prerelease**, not as `Latest`. Keep it as a
+draft until both platform gates, the uploaded-download checksum check, and one
+normal Windows desktop acceptance run pass. The prerelease asset set must
+include:
 
 ```text
 Rastrio-VERSION-macOS-arm64.zip
@@ -279,6 +277,23 @@ SHA256SUMS.txt
 Rastrio-VERSION-third-party-source.zip
 THIRD_PARTY_SOURCE_SHA256SUMS.txt
 ```
+
+For this candidate, the platform assets are
+`Rastrio-0.4.0-beta.1-macOS-arm64.zip` and
+`Rastrio-0.4.0-beta.1-Windows-x64.zip`. The macOS ZIP contains one
+`Rastrio.app`; the Windows ZIP's only top-level extracted directory is
+`Rastrio-0.4.0-beta.1-Windows-x64/`.
+
+Keep `windows-verification-report.json` and
+`WINDOWS_WHEELHOUSE_SHA256SUMS.txt` with the CI evidence; attach them publicly
+only if the release notes explain their purpose. They do not replace either
+source archive.
+
+The release title and notes must label the macOS binary ad-hoc signed and not
+notarized, and the Windows binary an **unsigned beta**. Do not mark the release
+stable or latest while Windows support remains a beta lane. The combined
+release must include both platform archives and the unified checksum manifest
+listed above.
 
 GitHub also displays automatically generated “Source code” archives. Those are
 not substitutes for `Rastrio-VERSION-source.zip`: the project-generated source
@@ -299,8 +314,9 @@ The release description must clearly state:
 - native Windows ARM64 is not supported, even if Windows 11 on ARM can emulate
   an x64 user-mode application;
 - the license is `AGPL-3.0-or-later`;
-- conversion is local and the app does not upload presentation data; and
-- `SHA256SUMS.txt` covers the attached binary and Rastrio source ZIP;
+- conversion is local and the app does not upload presentation data;
+- `SHA256SUMS.txt` covers both attached platform binaries and the Rastrio
+  source ZIP;
 - `THIRD_PARTY_SOURCE_SHA256SUMS.txt` covers the exact third-party source
   bundle; and
 - the third-party source attachment contains the pinned PyMuPDF 1.28.0,
@@ -323,8 +339,9 @@ gh release download "$TAG" --dir "$VERIFY_DIR"
   shasum -a 256 -c THIRD_PARTY_SOURCE_SHA256SUMS.txt)
 ```
 
-Confirm that the directory contains the expected five release assets and that
-all three checksum results are `OK`. On a clean compatible Mac, also extract the
+Confirm that the directory contains the expected six release assets and that
+all four checksum results are `OK`: three from the unified manifest and one
+from the third-party manifest. On a clean compatible Mac, also extract the
 downloaded binary, follow the documented first-launch flow, convert a test PDF,
 and open the result in PowerPoint or Keynote. Publish the draft only after this
 downloaded-asset check and the third-party source gate both pass.
